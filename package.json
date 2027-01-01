@@ -15,14 +15,16 @@
     "dist"
   ],
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc && vite build",
-    "preview": "vite preview",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "cli": "node scripts/nmiti-cli.mjs",
+    "verify:ephemeris": "node scripts/verify-ephemeris.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "keywords": [

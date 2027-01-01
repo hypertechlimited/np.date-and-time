@@ -49,8 +49,7 @@ describe('Golden Tests — BS ↔ AD Conversion', () => {
     }
   });
 
-  // Skip conversion tests until implementation is complete
-  describe.skip('Conversion verification (pending M1)', () => {
+  describe('Conversion verification (M1 engine)', () => {
     for (const anchor of anchors) {
       it(`should convert ${anchor.note}`, () => {
         const adResult = bsToAd(anchor.bs);
