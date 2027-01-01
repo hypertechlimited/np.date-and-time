@@ -9,7 +9,7 @@
  * @packageDocumentation
  */
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 export const CALENDAR_RULE = 'Surya-Ketaki-Drik-1.0';
 export const DATA_VERSION = '2082-83-secondary-ref';
 
@@ -185,7 +185,12 @@ export {
   resolvePitruPakshaForYear,
 } from './festivals';
 
-export { generateFestivalsIcs } from './ics';
+export {
+  generateFestivalsIcs,
+  generateEkadashiIcs,
+  generateRajpatraIcs,
+  generateGlobalSaaitIcs,
+} from './ics';
 
 export { toDevanagariDigits, fromDevanagariDigits, UI_STRINGS } from './i18n';
 export type { Locale } from './i18n';
@@ -236,3 +241,59 @@ export type {
   AblationResult,
   ReferenceScore,
 } from './diagnostics';
+
+export { NEPAL_77_DISTRICTS } from './data/nepal-districts';
+export type { NepalDistrictCity } from './data/nepal-districts';
+
+export {
+  GLOBAL_CITIES,
+  WORLD_LANDMASSES,
+  createCustomGlobalCity,
+  searchGlobalCities,
+  resolveCityUtcOffsetHours,
+  getGlobalCityById,
+} from './data/global-cities';
+export type {
+  WorldRegion,
+  GlobalCity,
+  WorldLandmass,
+  CustomCityInput,
+} from './data/global-cities';
+
+export { PUBLISHED_SAAIT_REFS, findPublishedSaaitRef } from './data/saait-references';
+export type { PublishedSaaitRef } from './data/saait-references';
+
+export {
+  SAAIT_FESTIVAL_META,
+  resolveGlobalSaaitForCity,
+  resolveAllMajorSaaitsForCity,
+  resolveGlobalSaaitMatrix,
+} from './saait';
+export type { SaaitFestivalId, SaaitFestivalMeta, GlobalSaaitResult } from './saait';
+
+export { computeAvakahadaChakra, generateCinaDossier } from './cina';
+export type {
+  CinaInput,
+  AvakahadaChakra,
+  NavamshaPlacement,
+  GocharaTransitEntry,
+  CinaDossier,
+} from './cina';
+
+export {
+  computeTaraBala,
+  computeChandraBala,
+  computePersonalDayBriefing,
+  computeDoshaReport,
+  compareCinaProfiles,
+} from './personal-jyotish';
+export type {
+  TaraBalaResult,
+  ChandraBalaResult,
+  PersonalDayBriefing,
+  DoshaReport,
+  ProfileCompatibilityReport,
+} from './personal-jyotish';
+
+export { encryptBackupPayload, decryptBackupPayload } from './backup';
+export type { EncryptedBackupEnvelope } from './backup';

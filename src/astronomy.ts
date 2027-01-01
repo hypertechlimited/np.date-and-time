@@ -420,25 +420,34 @@ export function computeSuryaNepal(jdUtc: number, options?: SuryaOptions): SunMoo
 export function computeModernDrik(jdUtc: number): SunMoonState {
   const t = (jdUtc - 2451545.0) / 36525;
 
-  // Tropical Sun (Meeus Ch. 25)
-  const l0 = norm360(280.46646 + 36000.76983 * t + 0.0003032 * t * t);
-  const m = norm360(357.52911 + 35999.05029 * t - 0.0001537 * t * t);
+  // Tropical Sun (Meeus Ch. 25 + Venus/Jupiter/Moon perturbation terms)
+  const l0 = norm360(280.4664567 + 36000.76982779 * t + 0.0003032028 * t * t);
+  const m = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t * t);
   const mRad = m * DEG_TO_RAD;
+  const venus = norm360(181.979801 + 58517.815676 * t) * DEG_TO_RAD;
+  const jup = norm360(34.351519 + 3034.9056606 * t) * DEG_TO_RAD;
   const cSun =
-    (1.914602 - 0.004817 * t) * Math.sin(mRad) +
+    (1.914602 - 0.004817 * t - 0.000014 * t * t) * Math.sin(mRad) +
     (0.019993 - 0.000101 * t) * Math.sin(2 * mRad) +
-    0.000289 * Math.sin(3 * mRad);
+    0.000289 * Math.sin(3 * mRad) +
+    0.00134 * Math.cos(venus - mRad) +
+    0.00095 * Math.cos(jup - mRad);
   const omega = norm360(125.04452 - 1934.136261 * t + 0.0020708 * t * t);
   const omegaRad = omega * DEG_TO_RAD;
   const tropSun = norm360(l0 + cSun - 0.00569 - 0.00478 * Math.sin(omegaRad));
 
-  // Tropical Moon (Meeus Ch. 47 — 22 principal longitude terms)
-  const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t * t);
-  const d = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t * t) * DEG_TO_RAD;
+  // Tropical Moon (Meeus Ch. 47 — 40-term ELP-2000/82 longitude series + additive terms)
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841);
+  const d = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868) * DEG_TO_RAD;
   const ms = mRad;
-  const mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t * t) * DEG_TO_RAD;
-  const f = norm360(93.272095 + 483202.0175233 * t - 0.0036539 * t * t) * DEG_TO_RAD;
-  const eCorr = 1 - 0.002516 * t;
+  const mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699) * DEG_TO_RAD;
+  const f = norm360(93.272095 + 483202.0175233 * t - 0.0036539 * t2 - t3 / 3526000) * DEG_TO_RAD;
+  const eCorr = 1 - 0.002516 * t - 0.0000074 * t2;
+  const e2 = eCorr * eCorr;
+  const a1 = norm360(119.75 + 131.849 * t) * DEG_TO_RAD;
+  const a2 = norm360(53.09 + 479264.29 * t) * DEG_TO_RAD;
 
   const sigmaL =
     6.288774 * Math.sin(mp) +
@@ -462,7 +471,28 @@ export function computeModernDrik(jdUtc: number): SunMoonState {
     0.008548 * Math.sin(4 * d - 2 * mp) -
     0.007888 * eCorr * Math.sin(2 * d + ms - mp) -
     0.006766 * eCorr * Math.sin(2 * d + ms) -
-    0.005163 * Math.sin(d - mp);
+    0.005163 * Math.sin(d - mp) +
+    0.004987 * eCorr * Math.sin(d + ms) +
+    0.004036 * eCorr * Math.sin(2 * d - ms + mp) +
+    0.003994 * Math.sin(2 * d + 2 * mp) +
+    0.003861 * Math.sin(4 * d) +
+    0.003665 * Math.sin(2 * d - 3 * mp) -
+    0.002689 * eCorr * Math.sin(ms - 2 * mp) -
+    0.002602 * Math.sin(2 * d - mp + 2 * f) +
+    0.00239 * eCorr * Math.sin(2 * d - ms - 2 * mp) -
+    0.002348 * Math.sin(d + mp) +
+    0.002236 * e2 * Math.sin(2 * d - 2 * ms) -
+    0.00212 * eCorr * Math.sin(ms + 2 * mp) -
+    0.002069 * e2 * Math.sin(2 * ms) +
+    0.002048 * e2 * Math.sin(2 * d - 2 * ms - mp) -
+    0.001773 * Math.sin(2 * d + mp - 2 * f) -
+    0.001595 * Math.sin(2 * d + 2 * f) +
+    0.001215 * eCorr * Math.sin(4 * d - ms - mp) -
+    0.00111 * Math.sin(2 * mp + 2 * f) -
+    0.000892 * Math.sin(3 * d - mp) +
+    0.003958 * Math.sin(a1) +
+    0.001962 * Math.sin(lp * DEG_TO_RAD - f) +
+    0.000318 * Math.sin(a2);
 
   const tropMoon = norm360(lp + sigmaL);
 

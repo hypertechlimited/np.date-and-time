@@ -24,13 +24,12 @@ import {
   computeSuryaNepal,
   formatNptTime,
   gregorianToJd,
-  KATHMANDU_LAT,
-  KATHMANDU_LON,
   norm360,
   NPT_OFFSET_HOURS,
   signedDiffDeg,
   UJJAIN_LON,
 } from './astronomy';
+import { GLOBAL_CITIES } from './data/global-cities';
 import type {
   CalendarProfile,
   DateParts,
@@ -45,21 +44,7 @@ import type {
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
-export const OBSERVER_PRESETS: readonly ObserverLocation[] = [
-  { id: 'kathmandu', name: 'Kathmandu', latDeg: KATHMANDU_LAT, lonDeg: KATHMANDU_LON, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 1400 },
-  { id: 'pokhara', name: 'Pokhara', latDeg: 28.2096, lonDeg: 83.9856, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 822 },
-  { id: 'biratnagar', name: 'Biratnagar', latDeg: 26.4525, lonDeg: 87.2718, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 72 },
-  { id: 'janakpur', name: 'Janakpur', latDeg: 26.7288, lonDeg: 85.925, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 74 },
-  { id: 'lumbini', name: 'Lumbini', latDeg: 27.4698, lonDeg: 83.2757, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 150 },
-  { id: 'nepalgunj', name: 'Nepalgunj', latDeg: 28.05, lonDeg: 81.6167, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 150 },
-  { id: 'jumla', name: 'Jumla (2,514m)', latDeg: 29.2747, lonDeg: 82.1838, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 2514 },
-  { id: 'jomsom', name: 'Jomsom / Mustang (2,743m)', latDeg: 28.7805, lonDeg: 83.7229, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 2743 },
-  { id: 'ebc', name: 'Everest BC (5,364m)', latDeg: 28.0026, lonDeg: 86.8528, tzOffsetHours: NPT_OFFSET_HOURS, elevationM: 5364 },
-  { id: 'london', name: 'London (UTC)', latDeg: 51.5074, lonDeg: -0.1278, tzOffsetHours: 0, elevationM: 11 },
-  { id: 'new-york', name: 'New York (EST)', latDeg: 40.7128, lonDeg: -74.006, tzOffsetHours: -5, elevationM: 10 },
-  { id: 'tokyo', name: 'Tokyo (JST)', latDeg: 35.6762, lonDeg: 139.6503, tzOffsetHours: 9, elevationM: 40 },
-  { id: 'sydney', name: 'Sydney (AEST)', latDeg: -33.8688, lonDeg: 151.2093, tzOffsetHours: 10, elevationM: 58 },
-];
+export const OBSERVER_PRESETS: readonly ObserverLocation[] = GLOBAL_CITIES;
 
 export const GRAHA_NAMES_NE: Record<GrahaId, string> = {
   Sun: 'सूर्य',

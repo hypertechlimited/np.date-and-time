@@ -50,7 +50,9 @@ import {
   formatNptTime,
   fromDevanagariDigits,
   FROZEN_FORECAST_2084,
+  generateEkadashiIcs,
   generateFestivalsIcs,
+  generateRajpatraIcs,
   getBsYearEntry,
   getCombustionStatuses,
   getDayPanchang,
@@ -573,5 +575,25 @@ describe('nMiti Core Engine — Hardened Verification Suite', () => {
     expect(diff.bs['Surya-Nepal'].year).toBe(2083);
     expect(diff.bs['Ketaki-Nepal'].year).toBe(2083);
     expect(diff.bs['Modern-Drik'].year).toBe(2083);
+  });
+
+  // ── v0.9: Ekadashi & Rajpatra ICS feeds + 40-term ELP/VSOP sanity ──
+  it('generates valid Ekadashi and Rajpatra ICS feeds and keeps 40-term Modern-Drik tightly aligned with Ketaki', () => {
+    const ekaIcs = generateEkadashiIcs(2083, 'Surya-Nepal');
+    expect(ekaIcs.startsWith('BEGIN:VCALENDAR')).toBe(true);
+    expect(ekaIcs.trim().endsWith('END:VCALENDAR')).toBe(true);
+    expect((ekaIcs.match(/BEGIN:VEVENT/g) ?? []).length).toBeGreaterThanOrEqual(24);
+
+    const rajIcs = generateRajpatraIcs(2083);
+    expect(rajIcs.startsWith('BEGIN:VCALENDAR')).toBe(true);
+    expect(rajIcs.trim().endsWith('END:VCALENDAR')).toBe(true);
+    expect((rajIcs.match(/BEGIN:VEVENT/g) ?? []).length).toBeGreaterThanOrEqual(8);
+
+    // 40-term Modern-Drik vs Ketaki-Nepal should agree well within 0.05 deg
+    const jd = gregorianToJd(2026, 4, 14, 0.25);
+    const drik = computeSunMoon(jd, 'Modern-Drik');
+    const ketaki = computeKetakiNepal(jd);
+    expect(Math.abs(signedDiffDeg(drik.moonLongitude, ketaki.moonLongitude))).toBeLessThan(0.05);
+    expect(Math.abs(signedDiffDeg(drik.sunLongitude, ketaki.sunLongitude))).toBeLessThan(0.02);
   });
 });
