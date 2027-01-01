@@ -7,7 +7,7 @@
  * @module conversion
  */
 
-import type { DateParts, NepaliDate, GregorianDate } from './types';
+import type { DateParts } from './types';
 
 /**
  * BS year boundaries: [startAD, endAD, totalDays]
@@ -39,7 +39,7 @@ export const GOLDEN_ANCHORS: Array<{
  * Convert BS date to AD date.
  * Uses lookup table with anchor-based calculation.
  */
-export function bsToAd(bs: DateParts): DateParts {
+export function bsToAd(_bs: DateParts): DateParts {
   // TODO: Implement lookup table conversion
   // Algorithm:
   // 1. Find the BS year entry
@@ -51,7 +51,7 @@ export function bsToAd(bs: DateParts): DateParts {
 /**
  * Convert AD date to BS date.
  */
-export function adToBs(ad: DateParts): DateParts {
+export function adToBs(_ad: DateParts): DateParts {
   // TODO: Implement reverse lookup
   throw new Error('Not implemented — awaiting golden dataset (HYA-649)');
 }
