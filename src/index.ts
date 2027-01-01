@@ -265,11 +265,21 @@ export type { PublishedSaaitRef } from './data/saait-references';
 
 export {
   SAAIT_FESTIVAL_META,
+  CHIME_BELL_PRESETS,
   resolveGlobalSaaitForCity,
   resolveAllMajorSaaitsForCity,
   resolveGlobalSaaitMatrix,
+  getSaaitPeakUtcMs,
+  evaluateSaaitChimeAlert,
 } from './saait';
-export type { SaaitFestivalId, SaaitFestivalMeta, GlobalSaaitResult } from './saait';
+export type {
+  SaaitFestivalId,
+  SaaitFestivalMeta,
+  GlobalSaaitResult,
+  ChimeBellPreset,
+  ChimeBellPresetMeta,
+  SaaitChimeEvaluation,
+} from './saait';
 
 export { computeAvakahadaChakra, generateCinaDossier } from './cina';
 export type {
@@ -284,6 +294,8 @@ export {
   computeTaraBala,
   computeChandraBala,
   computePersonalDayBriefing,
+  computeDailyHoroscopeForecast,
+  computePeriodHoroscopeForecast,
   computeDoshaReport,
   compareCinaProfiles,
 } from './personal-jyotish';
@@ -291,6 +303,11 @@ export type {
   TaraBalaResult,
   ChandraBalaResult,
   PersonalDayBriefing,
+  HoroscopeDomainScore,
+  TransitInfluence,
+  DailyHoroscopeForecast,
+  PeriodHoroscopeDayPoint,
+  PeriodHoroscopeForecast,
   DoshaReport,
   ProfileCompatibilityReport,
 } from './personal-jyotish';

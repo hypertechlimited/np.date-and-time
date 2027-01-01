@@ -1,7 +1,7 @@
 {
   "name": "nmiti-core",
-  "version": "0.1.0",
-  "description": "Nepal-accurate Bikram Sambat calendar and panchang engine. Verified against official almanac.",
+  "version": "0.9.0",
+  "description": "Offline-first Bikram Sambat calendar, Panchang, Global Saait, and Kundali engine.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

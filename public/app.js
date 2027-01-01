@@ -5,16 +5,19 @@ import {
   BS_MONTH_NAMES_NE,
   bsToAd,
   bsToAdSourced,
+  CHIME_BELL_PRESETS,
   compareCinaProfiles,
   compareDayAcrossProfiles,
   compareProfiles,
   compareSunrises,
   computeAshtakavarga,
   computeChoghadiya,
+  computeDailyHoroscopeForecast,
   computeGunMilan,
   computeHijriDate,
   computeHora,
   computeNavagrahaChart,
+  computePeriodHoroscopeForecast,
   computePersonalDayBriefing,
   computeShadbala,
   computeShodashvarga,
@@ -23,6 +26,7 @@ import {
   createCustomGlobalCity,
   decryptBackupPayload,
   encryptBackupPayload,
+  evaluateSaaitChimeAlert,
   evaluateSpecialYogas,
   findBoundaryDays,
   findEclipsesInYear,
@@ -43,6 +47,7 @@ import {
   GLOBAL_CITIES,
   GOLDEN_ANCHORS,
   OBSERVER_PRESETS,
+  RASHI_NAMES,
   resolveAllMajorSaaitsForCity,
   resolveCityUtcOffsetHours,
   resolveEkadashisForYear,
@@ -98,6 +103,16 @@ const state = {
   orbitAngles: { sun: null, moon: null, rahu: null, ketu: null },
   lastTodayPanchang: null,
   pinnedOrbitKey: null,
+  orbitCam: { zoom: 1, tx: 0, ty: 0 },
+  chimeEnabled: false,
+  chimeLeadMin: 15,
+  chimePreset: 'singing-bowl',
+  chimeBrowserNotif: false,
+  firedChimeKeys: new Set(),
+  horoscopeChoice: 'rashi-0',
+  horoscopeHorizon: 'daily',
+  selectedTimelineIdx: 0,
+  lastPeriodForecast: null,
   inspectedAd: null,
   lastProofJson: '',
 };
@@ -112,6 +127,10 @@ const THEME_STORAGE_KEY = 'nmiti-theme';
 const CHARTS_STORAGE_KEY = 'nmiti-saved-charts';
 const CITY_STORAGE_KEY = 'nmiti-city-id';
 const CUSTOM_CITIES_STORAGE_KEY = 'nmiti-custom-cities';
+const CHIME_STORAGE_KEY = 'nmiti-saait-chime';
+const HOROSCOPE_CHOICE_KEY = 'nmiti-horoscope-choice';
+const HOROSCOPE_HORIZON_KEY = 'nmiti-horoscope-horizon';
+const LANG_STORAGE_KEY = 'nmiti-lang';
 
 function safeStorageGet(key) {
   try {
@@ -406,6 +425,45 @@ function bindOrbitTrigger(el, key) {
   });
 }
 
+const ORBIT_MIN_ZOOM = 0.8;
+const ORBIT_MAX_ZOOM = 3.2;
+
+function clampOrbitCam(zoom, tx, ty) {
+  const z = Math.max(ORBIT_MIN_ZOOM, Math.min(ORBIT_MAX_ZOOM, Number(zoom.toFixed(2))));
+  const maxPan = Math.max(18, Math.round(92 * (z - 0.55)));
+  const cx = Math.max(-maxPan, Math.min(maxPan, tx));
+  const cy = Math.max(-maxPan, Math.min(maxPan, ty));
+  return { zoom: z, tx: cx, ty: cy };
+}
+
+function applyOrbitCamera() {
+  const cam = $('orbit-camera');
+  if (cam) {
+    cam.setAttribute(
+      'transform',
+      `translate(${state.orbitCam.tx.toFixed(1)} ${state.orbitCam.ty.toFixed(1)}) translate(130 110) scale(${state.orbitCam.zoom.toFixed(2)}) translate(-130 -110)`
+    );
+    cam.style.transform = '';
+  }
+  const readout = $('orbit-zoom-readout');
+  if (readout) readout.textContent = `${state.orbitCam.zoom.toFixed(1)}×`;
+  if (state.pinnedOrbitKey) {
+    const anchor = $(`${state.pinnedOrbitKey}-hit`) || $(`orbit-${state.pinnedOrbitKey}`);
+    const tip = $('orbit-tooltip');
+    if (tip && anchor) positionOrbitTooltip(tip, anchor);
+  }
+}
+
+function setOrbitCamera(zoom, tx = state.orbitCam.tx, ty = state.orbitCam.ty) {
+  state.orbitCam = clampOrbitCam(zoom, tx, ty);
+  applyOrbitCamera();
+}
+
+function resetOrbitCamera() {
+  state.orbitCam = { zoom: 1, tx: 0, ty: 0 };
+  applyOrbitCamera();
+}
+
 function initOrbitInteractions() {
   bindOrbitTrigger($('sun-hit'), 'sun');
   bindOrbitTrigger($('moon-hit'), 'moon');
@@ -416,9 +474,140 @@ function initOrbitInteractions() {
   bindOrbitTrigger($('orbit-moon'), 'moon');
   bindOrbitTrigger($('orbit-elong'), 'elong');
 
+  const stage = $('orbit-stage');
+  const zoomInBtn = $('orbit-zoom-in');
+  const zoomOutBtn = $('orbit-zoom-out');
+  const resetBtn = $('orbit-zoom-reset');
+
+  if (zoomInBtn) {
+    zoomInBtn.addEventListener('click', () => setOrbitCamera(state.orbitCam.zoom * 1.25));
+  }
+  if (zoomOutBtn) {
+    zoomOutBtn.addEventListener('click', () => setOrbitCamera(state.orbitCam.zoom / 1.25));
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => resetOrbitCamera());
+  }
+
+  if (stage) {
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let origTx = 0;
+    let origTy = 0;
+    const activePointers = new Map();
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        setOrbitCamera(state.orbitCam.zoom * factor);
+      },
+      { passive: false }
+    );
+
+    stage.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.orbit-body-hit')) return;
+      resetOrbitCamera();
+    });
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        pinchStartZoom = state.orbitCam.zoom;
+        dragging = false;
+        return;
+      }
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      origTx = state.orbitCam.tx;
+      origTy = state.orbitCam.ty;
+      stage.classList.add('is-dragging');
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported
+      }
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (activePointers.size === 2 && pinchStartDist > 0) {
+        const pts = Array.from(activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        setOrbitCamera(pinchStartZoom * (dist / pinchStartDist));
+        return;
+      }
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 3) moved = true;
+      if (!moved) return;
+      const rect = stage.getBoundingClientRect();
+      const scaleX = rect.width > 0 ? 260 / rect.width : 1;
+      const scaleY = rect.height > 0 ? 220 / rect.height : 1;
+      setOrbitCamera(state.orbitCam.zoom, origTx + dx * scaleX, origTy + dy * scaleY);
+    });
+
+    const endDrag = (e) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) pinchStartDist = 0;
+      if (dragging) {
+        dragging = false;
+        stage.classList.remove('is-dragging');
+      }
+      try {
+        stage.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    };
+
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+
+    stage.addEventListener('keydown', (e) => {
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom * 1.2);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom / 1.2);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetOrbitCamera();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom, state.orbitCam.tx + 14, state.orbitCam.ty);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom, state.orbitCam.tx - 14, state.orbitCam.ty);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom, state.orbitCam.tx, state.orbitCam.ty + 14);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setOrbitCamera(state.orbitCam.zoom, state.orbitCam.tx, state.orbitCam.ty - 14);
+      }
+    });
+  }
+
+  applyOrbitCamera();
+
   document.addEventListener('click', (e) => {
-    const stage = $('orbit-stage');
-    if (stage && !stage.contains(e.target) && !e.target.closest('.orbit-cap-btn')) {
+    const orbitStage = $('orbit-stage');
+    if (orbitStage && !orbitStage.contains(e.target) && !e.target.closest('.orbit-cap-btn')) {
       hideOrbitTooltip(true);
     }
   });
@@ -501,12 +690,43 @@ function formatUtcOffsetLabel(hours) {
   return `UTC${sign}${pad(hh)}:${pad(mm)}`;
 }
 
+function sanitizeCustomCities(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, 80) : '';
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 80) : '';
+    const lat = Number(item.latDeg);
+    const lon = Number(item.lonDeg);
+    const tz = Number(item.tzOffsetHours);
+    if (!id || !name || seen.has(id)) continue;
+    if (!Number.isFinite(lat) || lat < -85 || lat > 85) continue;
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) continue;
+    if (!Number.isFinite(tz) || tz < -12 || tz > 14) continue;
+    seen.add(id);
+    out.push({
+      ...item,
+      id,
+      name,
+      country: typeof item.country === 'string' ? item.country.trim().slice(0, 60) : 'Custom',
+      latDeg: lat,
+      lonDeg: lon,
+      tzOffsetHours: tz,
+      elevationM: Number.isFinite(Number(item.elevationM))
+        ? Math.min(8850, Math.max(0, Number(item.elevationM)))
+        : 100,
+    });
+  }
+  return out;
+}
+
 function loadCustomCities() {
   const raw = safeStorageGet(CUSTOM_CITIES_STORAGE_KEY);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return sanitizeCustomCities(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -607,7 +827,7 @@ function syncSelectedCity(cityId, rerender = true) {
 
 function renderToday() {
   const city = getActiveCity();
-  const p = getDayPanchang(state.todayNpt.ad, state.profile);
+  const p = getDayPanchang(state.todayNpt.ad, state.profile, city);
   state.inspectedAd = state.todayNpt.ad;
   state.lastTodayPanchang = p;
 
@@ -616,17 +836,22 @@ function renderToday() {
   const localRise = formatObserverTime(localSun.sunriseJdUtc, offHours);
   const localSet = formatObserverTime(localSun.sunsetJdUtc, offHours);
 
-  $('today-kicker').textContent = city.id === 'kathmandu' ? UI_STRINGS[state.lang].todayKicker : `${state.lang === 'ne' ? 'आज' : 'Today'} · ${city.name} (${city.country})`;
-  $('today-bs').textContent = fmtBsLong(p.bs);
-  $('today-bs-ne').textContent = fmtBsNe(p.bs);
-  $('today-weekday').textContent = `${p.vara.name} · ${p.vara.nameNe}`;
-  $('today-ad').textContent = `${fmtDate(p.ad)} AD`;
-  $('today-status').textContent = `${p.tithi.status === 'projected' ? 'Projected' : 'Computed'} · ${p.profile}`;
-  $('today-sunrise').textContent = localRise;
-  $('today-sunset').textContent = localSet;
+  const isNe = state.lang === 'ne';
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+
+  $('today-kicker').textContent = city.id === 'kathmandu' ? UI_STRINGS[state.lang].todayKicker : `${isNe ? 'आज' : 'Today'} · ${city.name} (${city.country})`;
+  $('today-bs').textContent = isNe ? `${toDevanagariDigits(p.bs.year)} ${BS_MONTH_NAMES_NE[p.bs.month - 1]} ${toDevanagariDigits(p.bs.day)}` : fmtBsLong(p.bs);
+  $('today-bs-ne').textContent = isNe ? fmtBsLong(p.bs) : fmtBsNe(p.bs);
+  $('today-weekday').textContent = isNe ? `${p.vara.nameNe} · ${p.vara.name}` : `${p.vara.name} · ${p.vara.nameNe}`;
+  $('today-ad').textContent = `${locDigits(fmtDate(p.ad))} AD`;
+  $('today-status').textContent = isNe
+    ? `${p.tithi.status === 'projected' ? 'प्रक्षेपित' : 'गणना'} · ${p.profile}`
+    : `${p.tithi.status === 'projected' ? 'Projected' : 'Computed'} · ${p.profile}`;
+  $('today-sunrise').textContent = locDigits(localRise);
+  $('today-sunset').textContent = locDigits(localSet);
   if ($('today-rise-unit')) $('today-rise-unit').textContent = city.tzLabel;
   if ($('today-set-unit')) $('today-set-unit').textContent = city.tzLabel;
-  $('today-lunar-month').textContent = p.lunarMonth.value.name;
+  $('today-lunar-month').textContent = isNe ? (p.lunarMonth.value.nameNe || p.lunarMonth.value.name) : p.lunarMonth.value.name;
 
   updateOrbit(p.sunLongitude, p.moonLongitude, p.rahuLongitude, p.ketuLongitude);
   if (state.pinnedOrbitKey) {
@@ -635,39 +860,40 @@ function renderToday() {
   }
 
   const tFlags = [];
-  if (p.tithi.value.isVriddhi) tFlags.push('Vriddhi');
-  if (p.tithi.value.kshayaTithiIndices.length > 0) tFlags.push('Kshaya');
+  if (p.tithi.value.isVriddhi) tFlags.push(isNe ? 'वृद्धि' : 'Vriddhi');
+  if (p.tithi.value.kshayaTithiIndices.length > 0) tFlags.push(isNe ? 'क्षय' : 'Kshaya');
   const tFlagStr = tFlags.length > 0 ? ` · ${tFlags.join(', ')}` : '';
+  const uiS = UI_STRINGS[state.lang];
 
   const limbs = [
     {
-      label: 'Tithi',
-      name: `${p.tithi.value.paksha} ${p.tithi.value.name}`,
-      ne: `${p.tithi.value.pakshaNe} ${p.tithi.value.nameNe}${tFlagStr}`,
-      end: `Ends ${p.tithi.value.endsAt} NPT (${fmtGp(p.tithi.value.endsAtGhadiPala)})`,
+      label: uiS.limbTithi,
+      name: isNe ? `${p.tithi.value.pakshaNe} ${p.tithi.value.nameNe}` : `${p.tithi.value.paksha} ${p.tithi.value.name}`,
+      ne: isNe ? `${p.tithi.value.paksha} ${p.tithi.value.name}${tFlagStr}` : `${p.tithi.value.pakshaNe} ${p.tithi.value.nameNe}${tFlagStr}`,
+      end: isNe ? `समाप्ति ${locDigits(p.tithi.value.endsAt)} NPT (${locDigits(fmtGp(p.tithi.value.endsAtGhadiPala))})` : `Ends ${p.tithi.value.endsAt} NPT (${fmtGp(p.tithi.value.endsAtGhadiPala)})`,
     },
     {
-      label: 'Nakshatra',
-      name: `${p.nakshatra.value.name} · P${p.nakshatra.value.pada}`,
-      ne: p.nakshatra.value.nameNe,
-      end: `Ends ${p.nakshatra.value.endsAt} NPT (${fmtGp(p.nakshatra.value.endsAtGhadiPala)})`,
+      label: uiS.limbNakshatra,
+      name: isNe ? `${p.nakshatra.value.nameNe} · पाद ${locDigits(p.nakshatra.value.pada)}` : `${p.nakshatra.value.name} · P${p.nakshatra.value.pada}`,
+      ne: isNe ? p.nakshatra.value.name : p.nakshatra.value.nameNe,
+      end: isNe ? `समाप्ति ${locDigits(p.nakshatra.value.endsAt)} NPT (${locDigits(fmtGp(p.nakshatra.value.endsAtGhadiPala))})` : `Ends ${p.nakshatra.value.endsAt} NPT (${fmtGp(p.nakshatra.value.endsAtGhadiPala)})`,
     },
     {
-      label: 'Yoga',
-      name: p.yoga.value.name,
-      ne: p.yoga.value.nameNe,
-      end: `Ends ${p.yoga.value.endsAt} NPT (${fmtGp(p.yoga.value.endsAtGhadiPala)})`,
+      label: uiS.limbYoga,
+      name: isNe ? p.yoga.value.nameNe : p.yoga.value.name,
+      ne: isNe ? p.yoga.value.name : p.yoga.value.nameNe,
+      end: isNe ? `समाप्ति ${locDigits(p.yoga.value.endsAt)} NPT (${locDigits(fmtGp(p.yoga.value.endsAtGhadiPala))})` : `Ends ${p.yoga.value.endsAt} NPT (${fmtGp(p.yoga.value.endsAtGhadiPala)})`,
     },
     {
-      label: 'Karana',
-      name: p.karana.value.name,
-      ne: p.karana.value.nameNe,
-      end: `Ends ${p.karana.value.endsAt} NPT (${fmtGp(p.karana.value.endsAtGhadiPala)})`,
+      label: uiS.limbKarana,
+      name: isNe ? p.karana.value.nameNe : p.karana.value.name,
+      ne: isNe ? p.karana.value.name : p.karana.value.nameNe,
+      end: isNe ? `समाप्ति ${locDigits(p.karana.value.endsAt)} NPT (${locDigits(fmtGp(p.karana.value.endsAtGhadiPala))})` : `Ends ${p.karana.value.endsAt} NPT (${fmtGp(p.karana.value.endsAtGhadiPala)})`,
     },
     {
-      label: 'Vara',
-      name: p.vara.name,
-      ne: p.vara.nameNe,
+      label: uiS.limbVara,
+      name: isNe ? p.vara.nameNe : p.vara.name,
+      ne: isNe ? p.vara.name : p.vara.nameNe,
       end: `${p.ayana} · ${p.ritu.name}`,
     },
   ];
@@ -694,12 +920,21 @@ function renderToday() {
   }
 
   const ns = p.nepalSambat.value;
-  const nsText = `NS ${ns.year} ${ns.monthName}${ns.isAdhik ? ' (Adhik)' : ''} ${ns.paksha} ${ns.tithiDay}`;
-  const muhurtaSummary = `Abhijit ${p.muhurta.abhijitMuhurta.startNpt}–${p.muhurta.abhijitMuhurta.endNpt} · Rahu Kaal ${p.muhurta.rahuKaal.startNpt}–${p.muhurta.rahuKaal.endNpt}`;
-  $('today-profile-note').textContent = `${nsText} · ${p.sunRashi.name} / ${p.moonRashi.name} · ${muhurtaSummary}${p.profileNote ? ` · ${p.profileNote}` : ''}`;
+  const nsText = isNe
+    ? `ने.सं. ${locDigits(ns.year)} ${ns.monthNameNe || ns.monthName}${ns.isAdhik ? ' (अधिक)' : ''} ${ns.pakshaNe || ns.paksha} ${locDigits(ns.tithiDay)}`
+    : `NS ${ns.year} ${ns.monthName}${ns.isAdhik ? ' (Adhik)' : ''} ${ns.paksha} ${ns.tithiDay}`;
+  const muhurtaSummary = isNe
+    ? `अभिजित ${locDigits(p.muhurta.abhijitMuhurta.startNpt)}–${locDigits(p.muhurta.abhijitMuhurta.endNpt)} · राहुकाल ${locDigits(p.muhurta.rahuKaal.startNpt)}–${locDigits(p.muhurta.rahuKaal.endNpt)}`
+    : `Abhijit ${p.muhurta.abhijitMuhurta.startNpt}–${p.muhurta.abhijitMuhurta.endNpt} · Rahu Kaal ${p.muhurta.rahuKaal.startNpt}–${p.muhurta.rahuKaal.endNpt}`;
+  $('today-profile-note').textContent = `${nsText} · ${isNe ? `${p.sunRashi.nameNe} / ${p.moonRashi.nameNe}` : `${p.sunRashi.name} / ${p.moonRashi.name}`} · ${muhurtaSummary}${p.profileNote ? ` · ${p.profileNote}` : ''}`;
 
   const saaitStripText = $('today-saait-text');
   if (saaitStripText) {
+    const centerLabel = $('orbit-center-label');
+    if (centerLabel) {
+      const code = city.id === 'kathmandu' ? 'KTM' : city.name.slice(0, 3).toUpperCase();
+      centerLabel.textContent = code;
+    }
     try {
       const todayKey = fmtDate(p.ad);
       const allSaaits = resolveAllMajorSaaitsForCity(p.bs.year, city, state.profile);
@@ -708,14 +943,21 @@ function renderToday() {
       if (upcoming) {
         const shiftText =
           upcoming.dateShiftVsNepalDays === 0
-            ? 'Same day as Nepal'
-            : `${upcoming.dateShiftVsNepalDays > 0 ? '+' : ''}${upcoming.dateShiftVsNepalDays}d vs Nepal`;
-        saaitStripText.textContent = `Next Saait (${city.name}): ${upcoming.festivalName} · ${fmtDate(upcoming.localAd)} (${shiftText}) · Peak ${upcoming.peakTimeLocal} ${upcoming.tzLabel}`;
+            ? (isNe ? 'नेपालकै दिन' : 'Same day as Nepal')
+            : isNe
+              ? `नेपालभन्दा ${locDigits(upcoming.dateShiftVsNepalDays > 0 ? `+${upcoming.dateShiftVsNepalDays}` : upcoming.dateShiftVsNepalDays)} दिन`
+              : `${upcoming.dateShiftVsNepalDays > 0 ? '+' : ''}${upcoming.dateShiftVsNepalDays}d vs Nepal`;
+        saaitStripText.textContent = isNe
+          ? `आगामी साइत (${city.name}): ${upcoming.festivalNameNe} · ${locDigits(fmtDate(upcoming.localAd))} (${shiftText}) · मुख्य ${locDigits(upcoming.peakTimeLocal)} ${upcoming.tzLabel}`
+          : `Next Saait (${city.name}): ${upcoming.festivalName} · ${fmtDate(upcoming.localAd)} (${shiftText}) · Peak ${upcoming.peakTimeLocal} ${upcoming.tzLabel}`;
       }
+      updateSaaitChimeStatus(allSaaits);
     } catch {
       saaitStripText.textContent = `Global Saait engine ready for ${city.name}.`;
     }
   }
+
+  renderDailyHoroscope(p, city);
 
   const civicStrip = $('today-civic-strip');
   const civicText = $('today-civic-text');
@@ -730,6 +972,900 @@ function renderToday() {
       civicText.textContent = `No fixed-date Rajpatra holiday archived for ${todayAdStr} (BS ${p.bs.year}; lunar festival blocks tracked separately).`;
     }
   }
+}
+
+// ---------- Offline Web Audio Bell Presets & Browser Notification Engine ----------
+let sharedAudioCtx = null;
+
+function getAudioContext() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new Ctx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+function playSaaitChime(presetId = state.chimePreset) {
+  const ctx = getAudioContext();
+  if (!ctx) return false;
+  const now = ctx.currentTime;
+
+  if (presetId === 'temple-bell') {
+    // Crisp bronze Nepali ghanta harmonics
+    const bellPartials = [
+      { freq: 587.33, gain: 0.055, decay: 2.8, delay: 0 },
+      { freq: 1174.66, gain: 0.032, decay: 2.1, delay: 0 },
+      { freq: 1760.0, gain: 0.018, decay: 1.5, delay: 0 },
+      { freq: 2489.0, gain: 0.01, decay: 1.0, delay: 0 },
+    ];
+    for (const pt of bellPartials) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(pt.freq, now + pt.delay);
+      g.gain.setValueAtTime(0.0001, now + pt.delay);
+      g.gain.linearRampToValueAtTime(pt.gain, now + pt.delay + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + pt.delay + pt.decay);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + pt.delay);
+      osc.stop(now + pt.delay + pt.decay + 0.05);
+    }
+    return true;
+  }
+
+  if (presetId === 'shankha-pad') {
+    // Warm soft conch-inspired harmonic fifth pad
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(760, now);
+    filter.connect(ctx.destination);
+    const notes = [
+      { freq: 261.63, gain: 0.042 },
+      { freq: 392.0, gain: 0.028 },
+      { freq: 523.25, gain: 0.014 },
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(n.gain, now + 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(now);
+      osc.stop(now + 3.3);
+    }
+    return true;
+  }
+
+  if (presetId === 'gentle-chime') {
+    // Two-note tranquil wind chime cue
+    const cues = [
+      { freq: 659.25, delay: 0, gain: 0.048, decay: 1.5 },
+      { freq: 880.0, delay: 0.24, gain: 0.042, decay: 1.9 },
+    ];
+    for (const c of cues) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(c.freq, now + c.delay);
+      g.gain.setValueAtTime(0.0001, now + c.delay);
+      g.gain.exponentialRampToValueAtTime(c.gain, now + c.delay + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + c.delay + c.decay);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + c.delay);
+      osc.stop(now + c.delay + c.decay + 0.05);
+    }
+    return true;
+  }
+
+  // Default: Himalayan singing bowl chord
+  const partials = [
+    { freq: 396, gain: 0.045, decay: 2.6 },
+    { freq: 528, gain: 0.06, decay: 3.1 },
+    { freq: 792, gain: 0.022, decay: 2.1 },
+  ];
+  for (const pt of partials) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pt.freq, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(pt.gain, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + pt.decay);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + pt.decay + 0.05);
+  }
+  return true;
+}
+
+function getBrowserNotifPermission() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return window.Notification.permission;
+}
+
+async function sendBrowserNotification(title, body, tag = 'nmiti-saait') {
+  if (!state.chimeBrowserNotif || getBrowserNotifPermission() !== 'granted') return false;
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => window.setTimeout(() => resolve(null), 400)),
+      ]);
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag,
+        });
+        return true;
+      }
+    }
+    const n = new window.Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag,
+    });
+    window.setTimeout(() => n.close(), 9000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadChimePrefs() {
+  const raw = safeStorageGet(CHIME_STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.enabled === 'boolean') state.chimeEnabled = parsed.enabled;
+    if (Number.isFinite(parsed.leadMin)) state.chimeLeadMin = parsed.leadMin;
+    if (typeof parsed.preset === 'string' && CHIME_BELL_PRESETS.some((p) => p.id === parsed.preset)) {
+      state.chimePreset = parsed.preset;
+    }
+    if (typeof parsed.browserNotif === 'boolean') state.chimeBrowserNotif = parsed.browserNotif;
+  } catch {
+    // Ignore malformed prefs
+  }
+}
+
+function saveChimePrefs() {
+  safeStorageSet(
+    CHIME_STORAGE_KEY,
+    JSON.stringify({
+      enabled: state.chimeEnabled,
+      leadMin: state.chimeLeadMin,
+      preset: state.chimePreset,
+      browserNotif: state.chimeBrowserNotif,
+    })
+  );
+}
+
+function populateBellPresetSelect() {
+  const sel = $('saait-chime-preset');
+  if (!sel) return;
+  const isNe = state.lang === 'ne';
+  sel.innerHTML = '';
+  for (const preset of CHIME_BELL_PRESETS) {
+    const opt = document.createElement('option');
+    opt.value = preset.id;
+    opt.textContent = isNe ? preset.labelNe : preset.label;
+    opt.title = isNe ? preset.descriptionNe : preset.description;
+    sel.appendChild(opt);
+  }
+  sel.value = state.chimePreset;
+}
+
+function syncChimeControlsUi() {
+  const s = UI_STRINGS[state.lang];
+  populateBellPresetSelect();
+  const toggleBtn = $('saait-chime-toggle-btn');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-pressed', String(state.chimeEnabled));
+    toggleBtn.textContent = state.chimeEnabled ? s.chimeOn : s.chimeOff;
+  }
+  const notifBtn = $('saait-notif-toggle-btn');
+  if (notifBtn) {
+    const perm = getBrowserNotifPermission();
+    notifBtn.disabled = perm === 'denied';
+    const active = state.chimeBrowserNotif && (perm === 'granted' || perm === 'unsupported');
+    notifBtn.setAttribute('aria-pressed', String(state.chimeBrowserNotif && perm === 'granted'));
+    if (perm === 'denied') {
+      notifBtn.textContent = s.notifBlocked;
+    } else if (active && perm === 'granted') {
+      notifBtn.textContent = s.notifOn;
+    } else {
+      notifBtn.textContent = s.notifOff;
+    }
+  }
+  const leadSel = $('saait-chime-lead');
+  if (leadSel) {
+    leadSel.value = String(state.chimeLeadMin);
+    const isNe = state.lang === 'ne';
+    const leadLabels = isNe
+      ? ['मुख्य समय (० मि.)', '१५ मि. अघि', '३० मि. अघि', '६० मि. अघि']
+      : ['At peak (0m)', '15m before', '30m before', '60m before'];
+    Array.from(leadSel.options).forEach((opt, idx) => {
+      if (leadLabels[idx]) opt.textContent = leadLabels[idx];
+    });
+  }
+}
+
+function updateSaaitChimeStatus(cachedSaaits = null) {
+  const statusEl = $('saait-chime-status');
+  const stripEl = $('today-saait-strip');
+  if (!statusEl) return;
+  const isNe = state.lang === 'ne';
+  const locDigits = (v) => (isNe ? toDevanagariDigits(v) : String(v));
+  const city = getActiveCity();
+  const bsYear = state.todayNpt.bs.year;
+  const list =
+    cachedSaaits ||
+    [
+      ...resolveAllMajorSaaitsForCity(bsYear, city, state.profile),
+      ...resolveAllMajorSaaitsForCity(bsYear + 1, city, state.profile),
+    ];
+  const ev = evaluateSaaitChimeAlert(list, Date.now(), state.chimeLeadMin, state.firedChimeKeys);
+  if (!ev) {
+    statusEl.textContent = isNe ? 'आगामी साइत उपलब्ध छैन।' : 'No upcoming Saait windows found.';
+    return;
+  }
+  const presetMeta = CHIME_BELL_PRESETS.find((p) => p.id === state.chimePreset) || CHIME_BELL_PRESETS[0];
+  const activeWindow = ev.status === 'peak-now' || ev.status === 'window-open';
+  const displayLabel = isNe ? locDigits(ev.labelNe) : ev.label;
+  if (stripEl) stripEl.classList.toggle('is-chime-active', activeWindow && state.chimeEnabled);
+  statusEl.textContent = state.chimeEnabled
+    ? isNe
+      ? `घण्टी चालु (${presetMeta.labelNe}, ${locDigits(state.chimeLeadMin)} मि.) · ${displayLabel}`
+      : `Chime active (${presetMeta.label}, ${state.chimeLeadMin}m lead) · ${displayLabel}`
+    : isNe
+      ? `घण्टी बन्द · ${displayLabel}`
+      : `Chime alerts off · ${displayLabel}`;
+
+  if (state.chimeEnabled && ev.shouldChime) {
+    state.firedChimeKeys.add(ev.alertKey);
+    playSaaitChime(state.chimePreset);
+    showToast(isNe ? `साइत सूचना: ${displayLabel}` : `Saait alert: ${displayLabel}`);
+    sendBrowserNotification(
+      isNe ? `एनमिति साइत · ${ev.saait.festivalNameNe}` : `nMiti Saait · ${ev.saait.festivalName}`,
+      displayLabel,
+      ev.alertKey
+    );
+  }
+}
+
+let chimeIntervalId = null;
+function initSaaitChimeAlerts() {
+  loadChimePrefs();
+  syncChimeControlsUi();
+  const toggleBtn = $('saait-chime-toggle-btn');
+  const leadSel = $('saait-chime-lead');
+  const presetSel = $('saait-chime-preset');
+  const notifBtn = $('saait-notif-toggle-btn');
+  const testBtn = $('saait-chime-test-btn');
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      state.chimeEnabled = !state.chimeEnabled;
+      saveChimePrefs();
+      syncChimeControlsUi();
+      const isNe = state.lang === 'ne';
+      if (state.chimeEnabled) {
+        getAudioContext();
+        playSaaitChime(state.chimePreset);
+        showToast(
+          isNe
+            ? `साइत घण्टी चालु गरियो (${toDevanagariDigits(state.chimeLeadMin)} मिनेट अघि)`
+            : `Saait chime alerts enabled (${state.chimeLeadMin}m before peak)`
+        );
+      } else {
+        showToast(isNe ? 'साइत घण्टी बन्द गरियो' : 'Saait chime alerts turned off');
+      }
+      updateSaaitChimeStatus();
+    });
+  }
+
+  if (presetSel) {
+    presetSel.addEventListener('change', (e) => {
+      state.chimePreset = e.target.value;
+      saveChimePrefs();
+      const meta = CHIME_BELL_PRESETS.find((p) => p.id === state.chimePreset) || CHIME_BELL_PRESETS[0];
+      playSaaitChime(state.chimePreset);
+      showToast(state.lang === 'ne' ? `ध्वनि छानियो: ${meta.labelNe}` : `Bell preset: ${meta.label}`);
+      updateSaaitChimeStatus();
+    });
+  }
+
+  if (notifBtn) {
+    notifBtn.addEventListener('click', async () => {
+      const isNe = state.lang === 'ne';
+      const perm = getBrowserNotifPermission();
+      if (perm === 'unsupported') {
+        state.chimeBrowserNotif = !state.chimeBrowserNotif;
+        saveChimePrefs();
+        syncChimeControlsUi();
+        showToast(isNe ? 'यो ब्राउजरमा डेस्कटप सूचना समर्थित छैन' : 'Browser notifications unavailable; in-app chimes remain active');
+        return;
+      }
+      if (perm === 'denied') {
+        showToast(isNe ? 'ब्राउजर सेटिङमा सूचना अनुमति बन्द छ' : 'Notifications blocked in browser settings');
+        return;
+      }
+      if (state.chimeBrowserNotif && perm === 'granted') {
+        state.chimeBrowserNotif = false;
+        saveChimePrefs();
+        syncChimeControlsUi();
+        showToast(isNe ? 'ब्राउजर सूचना बन्द गरियो' : 'Browser Saait alerts turned off');
+        return;
+      }
+      try {
+        const result = perm === 'granted' ? 'granted' : await window.Notification.requestPermission();
+        if (result === 'granted') {
+          state.chimeBrowserNotif = true;
+          saveChimePrefs();
+          syncChimeControlsUi();
+          showToast(isNe ? 'ब्राउजर साइत सूचना चालु भयो' : 'Browser Saait alerts enabled');
+          sendBrowserNotification(
+            isNe ? 'एनमिति साइत सूचना चालु' : 'nMiti Saait Alerts Active',
+            isNe
+              ? 'शुभ साइत समयमा तपाईंले यहाँ सूचना पाउनुहुनेछ।'
+              : 'You will receive desktop/mobile alerts when peak Saait windows arrive.',
+            'nmiti-saait-welcome'
+          );
+        } else {
+          state.chimeBrowserNotif = false;
+          saveChimePrefs();
+          syncChimeControlsUi();
+          showToast(isNe ? 'ब्राउजर सूचना अनुमति दिइएन' : 'Notification permission not granted');
+        }
+      } catch {
+        showToast(isNe ? 'सूचना अनुरोध असफल भयो' : 'Could not request notification permission');
+      }
+    });
+  }
+
+  if (leadSel) {
+    leadSel.addEventListener('change', (e) => {
+      state.chimeLeadMin = Number.parseInt(e.target.value, 10) || 0;
+      saveChimePrefs();
+      updateSaaitChimeStatus();
+    });
+  }
+
+  if (testBtn) {
+    testBtn.addEventListener('click', () => {
+      const meta = CHIME_BELL_PRESETS.find((p) => p.id === state.chimePreset) || CHIME_BELL_PRESETS[0];
+      const ok = playSaaitChime(state.chimePreset);
+      const isNe = state.lang === 'ne';
+      if (state.chimeBrowserNotif && getBrowserNotifPermission() === 'granted') {
+        sendBrowserNotification(
+          isNe ? `परीक्षण सूचना · ${meta.labelNe}` : `Test Alert · ${meta.label}`,
+          isNe ? 'शुभ साइत घण्टी र सूचना सही काम गरिरहेका छन्।' : 'Saait bell audio and browser alert are working offline.',
+          'nmiti-saait-test'
+        );
+      }
+      showToast(
+        ok
+          ? (isNe ? `${meta.labelNe} ध्वनि परीक्षण गरियो` : `Played ${meta.label} test chime`)
+          : (isNe ? 'यस ब्राउजरमा अडियो उपलब्ध छैन' : 'Audio unavailable in this browser')
+      );
+    });
+  }
+
+  if (chimeIntervalId) window.clearInterval(chimeIntervalId);
+  chimeIntervalId = window.setInterval(() => updateSaaitChimeStatus(), 30_000);
+}
+
+// ---------- Daily / Weekly / Monthly Personalized Horoscope & Interactive Timeline ----------
+function populateHoroscopeProfileSelect(savedList = loadSavedCharts()) {
+  const sel = $('horoscope-profile-select');
+  if (!sel) return;
+  const savedChoice = safeStorageGet(HOROSCOPE_CHOICE_KEY);
+  if (savedChoice) state.horoscopeChoice = savedChoice;
+
+  sel.innerHTML = '';
+  if (savedList.length > 0) {
+    const grpSaved = document.createElement('optgroup');
+    grpSaved.label = state.lang === 'ne' ? 'सुरक्षित चिनाहरू' : 'Saved Cina Profiles';
+    for (const c of savedList) {
+      const rIdx = Math.floor((((Number(c.moonLonDeg) || 0) % 360) + 360) % 360 / 30) % 12;
+      const opt = document.createElement('option');
+      opt.value = `chart:${c.id}`;
+      opt.textContent = state.lang === 'ne' ? `${c.label} (${RASHI_NAMES[rIdx].nameNe})` : `${c.label} (${RASHI_NAMES[rIdx].name})`;
+      grpSaved.appendChild(opt);
+    }
+    sel.appendChild(grpSaved);
+  }
+
+  const grpRashi = document.createElement('optgroup');
+  grpRashi.label = state.lang === 'ne' ? 'जन्म राशि छान्नुहोस्' : 'Quick Janma Rashi (Moon Sign)';
+  RASHI_NAMES.forEach((r, idx) => {
+    const opt = document.createElement('option');
+    opt.value = `rashi-${idx}`;
+    opt.textContent = state.lang === 'ne' ? `${r.nameNe} (${r.name})` : `${r.name} (${r.nameNe})`;
+    grpRashi.appendChild(opt);
+  });
+  sel.appendChild(grpRashi);
+
+  const allOpts = Array.from(sel.options).map((o) => o.value);
+  if (savedList.length > 0 && !state.horoscopeChoice.startsWith('chart:') && !savedChoice) {
+    state.horoscopeChoice = `chart:${savedList[0].id}`;
+  }
+  if (!allOpts.includes(state.horoscopeChoice)) {
+    state.horoscopeChoice = allOpts[0] || 'rashi-0';
+  }
+  sel.value = state.horoscopeChoice;
+}
+
+function updateTimelineReadout(point, isNe) {
+  const readout = $('horoscope-timeline-readout');
+  if (!readout || !point) return;
+  const locDigits = (v) => (isNe ? toDevanagariDigits(v) : String(v));
+  const toneTxt =
+    point.isPeak
+      ? (isNe ? 'उत्तम दिन' : 'Peak Day')
+      : point.isCaution
+        ? (isNe ? 'सावधानी' : 'Caution')
+        : point.tone === 'auspicious'
+          ? (isNe ? 'शुभ' : 'Auspicious')
+          : point.tone === 'caution'
+            ? (isNe ? 'सावधानी' : 'Caution')
+            : (isNe ? 'सन्तुलित' : 'Balanced');
+  const toneColor = point.isPeak || point.tone === 'auspicious' ? 'var(--ok)' : (point.isCaution || point.tone === 'caution') ? 'var(--warn)' : 'var(--accent)';
+  readout.innerHTML = '';
+  const items = isNe
+    ? [
+        ['मिति:', `${locDigits(point.bsDayLabel.replace(' BS', ''))} वि.सं. (${locDigits(point.adKey)})`],
+        ['गोचर बल:', `${locDigits(point.score)}/१०० · ${toneTxt}`],
+        ['चन्द्रमा:', `${point.moonRashiNe} (${locDigits(point.houseFromMoon)}औं भाव)`],
+        ['तिथि:', point.tithiNameNe],
+      ]
+    : [
+        ['Date:', `${point.bsDayLabel} (${point.adKey})`],
+        ['Strength:', `${point.score}/100 · ${toneTxt}`],
+        ['Moon:', `${point.moonRashi} (H${point.houseFromMoon})`],
+        ['Tithi:', point.tithiName],
+      ];
+  items.forEach(([k, v], i) => {
+    const span = document.createElement('span');
+    span.textContent = k + ' ';
+    const st = document.createElement('strong');
+    st.textContent = v;
+    if (i === 1) st.style.color = toneColor;
+    span.appendChild(st);
+    readout.appendChild(span);
+  });
+}
+
+function renderTransitTimeline(periodFc, isNe) {
+  const svg = $('horoscope-timeline-svg');
+  if (!svg || !periodFc || !periodFc.series || periodFc.series.length === 0) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const locDigits = (v) => (isNe ? toDevanagariDigits(v) : String(v));
+  const series = periodFc.series;
+  const W = 680;
+  const H = 182;
+  const padL = 36;
+  const padR = 16;
+  const padT = 18;
+  const padB = 34;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const minScore = 20;
+  const maxScore = 100;
+
+  const xOf = (idx) => (series.length === 1 ? padL + innerW / 2 : padL + (idx / (series.length - 1)) * innerW);
+  const yOf = (score) => padT + innerH - ((score - minScore) / (maxScore - minScore)) * innerH;
+
+  svg.innerHTML = '';
+
+  const defs = document.createElementNS(ns, 'defs');
+  const grad = document.createElementNS(ns, 'linearGradient');
+  grad.setAttribute('id', 'tl-area-grad');
+  grad.setAttribute('x1', '0');
+  grad.setAttribute('y1', '0');
+  grad.setAttribute('x2', '0');
+  grad.setAttribute('y2', '1');
+  const s1 = document.createElementNS(ns, 'stop');
+  s1.setAttribute('offset', '0%');
+  s1.setAttribute('stop-color', 'var(--accent)');
+  s1.setAttribute('stop-opacity', '0.32');
+  const s2 = document.createElementNS(ns, 'stop');
+  s2.setAttribute('offset', '100%');
+  s2.setAttribute('stop-color', 'var(--accent)');
+  s2.setAttribute('stop-opacity', '0.02');
+  grad.append(s1, s2);
+  defs.appendChild(grad);
+  svg.appendChild(defs);
+
+  // Guide lines at 30, 50, 68, 90
+  for (const val of [30, 50, 68, 90]) {
+    const y = yOf(val);
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', String(padL));
+    line.setAttribute('x2', String(W - padR));
+    line.setAttribute('y1', y.toFixed(1));
+    line.setAttribute('y2', y.toFixed(1));
+    line.setAttribute('stroke', val === 68 ? 'var(--ok)' : val === 50 ? 'var(--border-strong)' : 'var(--border)');
+    line.setAttribute('stroke-opacity', val === 68 ? '0.35' : '0.6');
+    line.setAttribute('stroke-dasharray', val === 68 || val === 50 ? '4 4' : '2 4');
+    line.setAttribute('stroke-width', '1');
+    svg.appendChild(line);
+
+    const lbl = document.createElementNS(ns, 'text');
+    lbl.setAttribute('x', String(padL - 6));
+    lbl.setAttribute('y', (y + 4).toFixed(1));
+    lbl.setAttribute('text-anchor', 'end');
+    lbl.setAttribute('fill', 'var(--text-dim)');
+    lbl.setAttribute('font-size', '11.5');
+    lbl.setAttribute('font-family', 'IBM Plex Mono, monospace');
+    lbl.textContent = locDigits(val);
+    svg.appendChild(lbl);
+  }
+
+  // Area + polyline
+  const pts = series.map((pt, i) => ({ x: xOf(i), y: yOf(pt.score), pt, i }));
+  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`;
+
+  const area = document.createElementNS(ns, 'path');
+  area.setAttribute('d', areaD);
+  area.setAttribute('fill', 'url(#tl-area-grad)');
+  svg.appendChild(area);
+
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', lineD);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'var(--accent)');
+  path.setAttribute('stroke-width', '2.2');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(path);
+
+  const activeIdx = Math.max(0, Math.min(series.length - 1, state.selectedTimelineIdx || 0));
+  const stepLabel = series.length <= 10 ? 1 : series.length <= 16 ? 2 : 5;
+
+  const nodeEls = [];
+  const selectNode = (idx) => {
+    state.selectedTimelineIdx = idx;
+    nodeEls.forEach((n, i) => n.classList.toggle('is-selected', i === idx));
+    updateTimelineReadout(series[idx], isNe);
+  };
+
+  for (const { x, y, pt, i } of pts) {
+    if (i % stepLabel === 0 || i === series.length - 1) {
+      const tx = document.createElementNS(ns, 'text');
+      tx.setAttribute('x', x.toFixed(1));
+      tx.setAttribute('y', String(H - 12));
+      tx.setAttribute('text-anchor', i === 0 ? 'start' : i === series.length - 1 ? 'end' : 'middle');
+      tx.setAttribute('fill', 'var(--text-dim)');
+      tx.setAttribute('font-size', '11.5');
+      tx.setAttribute('font-family', 'IBM Plex Mono, monospace');
+      tx.textContent = isNe ? locDigits(pt.shortLabelNe) : pt.shortLabel;
+      svg.appendChild(tx);
+    }
+
+    const g = document.createElementNS(ns, 'g');
+    g.setAttribute('class', `tl-node${i === activeIdx ? ' is-selected' : ''}`);
+    g.setAttribute('tabindex', '0');
+    g.setAttribute('role', 'button');
+    g.setAttribute('data-tl-idx', String(i));
+    g.setAttribute('aria-label', `${pt.shortLabel} ${pt.score}/100 ${pt.moonRashi}`);
+
+    const hit = document.createElementNS(ns, 'circle');
+    hit.setAttribute('cx', x.toFixed(1));
+    hit.setAttribute('cy', y.toFixed(1));
+    hit.setAttribute('r', series.length > 14 ? '9' : '14');
+    hit.setAttribute('fill', 'transparent');
+
+    const fillColor = pt.isPeak ? 'var(--ok)' : pt.isCaution ? 'var(--warn)' : 'var(--accent)';
+    const dot = document.createElementNS(ns, 'circle');
+    dot.setAttribute('class', 'tl-dot');
+    dot.setAttribute('cx', x.toFixed(1));
+    dot.setAttribute('cy', y.toFixed(1));
+    dot.setAttribute('r', pt.isPeak || pt.isCaution || i === activeIdx ? '4.8' : series.length > 14 ? '2.8' : '3.8');
+    dot.setAttribute('fill', fillColor);
+    dot.setAttribute('stroke', 'var(--bg)');
+    dot.setAttribute('stroke-width', '1.4');
+
+    g.append(hit, dot);
+    g.addEventListener('pointerenter', () => selectNode(i));
+    g.addEventListener('focus', () => selectNode(i));
+    g.addEventListener('click', () => selectNode(i));
+    nodeEls.push(g);
+    svg.appendChild(g);
+  }
+
+  updateTimelineReadout(series[activeIdx], isNe);
+}
+
+function renderDailyHoroscope(panchang = state.lastTodayPanchang, city = getActiveCity()) {
+  const panel = $('today-horoscope-panel');
+  if (!panel) return;
+  const isNe = state.lang === 'ne';
+  const locDigits = (v) => (isNe ? toDevanagariDigits(v) : String(v));
+  const uiS = UI_STRINGS[state.lang];
+  const savedList = loadSavedCharts();
+  populateHoroscopeProfileSelect(savedList);
+
+  const savedHorizon = safeStorageGet(HOROSCOPE_HORIZON_KEY);
+  if (savedHorizon && ['daily', 'weekly', 'monthly'].includes(savedHorizon)) {
+    state.horoscopeHorizon = savedHorizon;
+  }
+  document.querySelectorAll('[data-horoscope-horizon]').forEach((btn) => {
+    const active = btn.dataset.horoscopeHorizon === state.horoscopeHorizon;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+    if (btn.dataset.horoscopeHorizon === 'daily') btn.textContent = uiS.horizonDaily;
+    else if (btn.dataset.horoscopeHorizon === 'weekly') btn.textContent = uiS.horizonWeekly;
+    else if (btn.dataset.horoscopeHorizon === 'monthly') btn.textContent = uiS.horizonMonthly;
+  });
+
+  const targetAd = panchang ? panchang.ad : state.todayNpt.ad;
+  let profileLabel = RASHI_NAMES[0].name;
+  let natalMoonRashiIndex = 0;
+  let natalNakIndex = null;
+
+  if (state.horoscopeChoice.startsWith('chart:')) {
+    const chartId = state.horoscopeChoice.slice('chart:'.length);
+    const match = savedList.find((c) => c.id === chartId);
+    if (match) {
+      const mDeg = (((Number(match.moonLonDeg) || 0) % 360) + 360) % 360;
+      natalMoonRashiIndex = Math.floor(mDeg / 30) % 12;
+      natalNakIndex = Math.floor(mDeg / (360 / 27)) % 27;
+      profileLabel = match.label;
+    }
+  } else if (state.horoscopeChoice.startsWith('rashi-')) {
+    natalMoonRashiIndex = Math.max(0, Math.min(11, Number.parseInt(state.horoscopeChoice.slice(6), 10) || 0));
+    profileLabel = RASHI_NAMES[natalMoonRashiIndex].name;
+  }
+
+  const horizon = state.horoscopeHorizon;
+  const headingEl = $('horoscope-heading');
+  if (headingEl) {
+    headingEl.textContent =
+      horizon === 'weekly'
+        ? uiS.horoscopeHeadingWeekly
+        : horizon === 'monthly'
+          ? uiS.horoscopeHeadingMonthly
+          : uiS.horoscopeHeading;
+  }
+
+  const badge = $('horoscope-score-badge');
+  const head = $('horoscope-headline');
+  const sum = $('horoscope-summary');
+  const sat = $('horoscope-saturn-note');
+  const domainsEl = $('horoscope-domains');
+  const luckyEl = $('horoscope-lucky-row');
+  const transitsEl = $('horoscope-transits');
+  const highlightsEl = $('horoscope-period-highlights');
+
+  // Always compute timeline series (7d for daily/weekly, 30d for monthly)
+  const timelinePeriod = horizon === 'monthly' ? 'monthly' : 'weekly';
+  const periodFc = computePeriodHoroscopeForecast({
+    period: timelinePeriod,
+    profileLabel,
+    natalMoonRashiIndex,
+    natalNakIndex,
+    startAd: targetAd,
+    profile: state.profile,
+    observer: city,
+  });
+  state.lastPeriodForecast = periodFc;
+
+  const renderDomains = (domains) => {
+    if (!domainsEl) return;
+    domainsEl.innerHTML = '';
+    for (const d of domains) {
+      const card = document.createElement('div');
+      card.className = 'hdomain-card';
+      const top = document.createElement('div');
+      top.className = 'hdomain-top';
+      const lbl = document.createElement('div');
+      lbl.className = 'hdomain-label';
+      lbl.textContent = isNe ? d.labelNe : d.label;
+      const meter = document.createElement('div');
+      meter.className = 'hdomain-meter';
+      meter.setAttribute('aria-label', `${d.score} out of 5`);
+      for (let i = 1; i <= 5; i++) {
+        const pip = document.createElement('span');
+        pip.className = 'hdomain-pip';
+        if (i <= d.score) {
+          pip.classList.add('filled');
+          if (d.score >= 4) pip.classList.add('high');
+          else if (d.score <= 2) pip.classList.add('low');
+        }
+        meter.appendChild(pip);
+      }
+      top.append(lbl, meter);
+      const note = document.createElement('div');
+      note.className = 'hdomain-note';
+      note.textContent = isNe ? d.noteNe : d.note;
+      card.append(top, note);
+      domainsEl.appendChild(card);
+    }
+  };
+
+  if (horizon === 'daily') {
+    const fc = computeDailyHoroscopeForecast({
+      profileLabel,
+      natalMoonRashiIndex,
+      natalNakIndex,
+      ad: targetAd,
+      profile: state.profile,
+      observer: city,
+    });
+
+    panel.classList.remove('tone-auspicious', 'tone-balanced', 'tone-caution');
+    panel.classList.add(`tone-${fc.overallTone}`);
+    if (badge) {
+      badge.className = `horoscope-score-badge ${fc.overallTone}`;
+      const toneTxt =
+        fc.overallTone === 'auspicious'
+          ? (isNe ? 'शुभ' : 'Auspicious')
+          : fc.overallTone === 'caution'
+            ? (isNe ? 'सावधानी' : 'Caution')
+            : (isNe ? 'सन्तुलित' : 'Balanced');
+      badge.textContent = `${locDigits(fc.overallScore)}/${locDigits(100)} · ${toneTxt}`;
+    }
+    if (head) head.textContent = isNe ? fc.headlineNe : fc.headline;
+    if (sum) sum.textContent = isNe ? locDigits(fc.summaryNe) : fc.summary;
+    if (sat) {
+      const noteTxt = isNe ? fc.sadeSatiNoteNe : fc.sadeSatiNote;
+      if (noteTxt) {
+        sat.style.display = 'inline-block';
+        sat.textContent = locDigits(noteTxt);
+      } else {
+        sat.style.display = 'none';
+      }
+    }
+    renderDomains(fc.domains);
+
+    if (luckyEl) {
+      luckyEl.style.display = 'flex';
+      luckyEl.innerHTML = '';
+      const items = isNe
+        ? [
+            ['शुभ रङ:', fc.luckyColorNe],
+            ['दिशा:', fc.luckyDirectionNe],
+            ['अङ्क:', locDigits(fc.luckyNumber)],
+            ['अभिजित:', locDigits(fc.abhijitWindow)],
+            ['राहुकाल:', locDigits(fc.rahuKaalWindow)],
+          ]
+        : [
+            ['Lucky color:', fc.luckyColor],
+            ['Direction:', fc.luckyDirection],
+            ['Number:', String(fc.luckyNumber)],
+            ['Abhijit:', fc.abhijitWindow],
+            ['Rahu Kaal:', fc.rahuKaalWindow],
+          ];
+      for (const [k, v] of items) {
+        const span = document.createElement('span');
+        span.textContent = k;
+        const strong = document.createElement('strong');
+        strong.textContent = v;
+        span.appendChild(strong);
+        luckyEl.appendChild(span);
+      }
+    }
+
+    if (transitsEl) {
+      transitsEl.style.display = 'grid';
+      transitsEl.innerHTML = '';
+      for (const tr of fc.keyTransits) {
+        const cell = document.createElement('div');
+        cell.className = `htransit-item ${tr.tone}`;
+        cell.title = isNe ? tr.summaryNe : tr.summary;
+        const pName = document.createElement('div');
+        pName.className = 'htransit-planet';
+        pName.textContent = isNe ? `${tr.planet} · भाव ${locDigits(tr.houseFromMoon)}` : `${tr.planet} · H${tr.houseFromMoon}`;
+        const meta = document.createElement('div');
+        meta.className = 'htransit-meta';
+        meta.textContent = isNe ? tr.transitRashiNe : tr.transitRashi;
+        cell.append(pName, meta);
+        transitsEl.appendChild(cell);
+      }
+    }
+    if (highlightsEl) highlightsEl.style.display = 'none';
+    state.selectedTimelineIdx = 0;
+  } else {
+    // Weekly or Monthly forecast
+    panel.classList.remove('tone-auspicious', 'tone-balanced', 'tone-caution');
+    panel.classList.add(`tone-${periodFc.overallTone}`);
+    if (badge) {
+      badge.className = `horoscope-score-badge ${periodFc.overallTone}`;
+      const toneTxt =
+        periodFc.overallTone === 'auspicious'
+          ? (isNe ? 'शुभ' : 'Auspicious')
+          : periodFc.overallTone === 'caution'
+            ? (isNe ? 'सावधानी' : 'Caution')
+            : (isNe ? 'सन्तुलित' : 'Balanced');
+      badge.textContent = `${isNe ? 'औसत' : 'Avg'} ${locDigits(periodFc.averageScore)}/${locDigits(100)} · ${toneTxt}`;
+    }
+    if (head) head.textContent = isNe ? locDigits(periodFc.headlineNe) : periodFc.headline;
+    if (sum) sum.textContent = isNe ? locDigits(periodFc.summaryNe) : periodFc.summary;
+    if (sat) {
+      const noteTxt = isNe ? periodFc.sadeSatiNoteNe : periodFc.sadeSatiNote;
+      if (noteTxt) {
+        sat.style.display = 'inline-block';
+        sat.textContent = locDigits(noteTxt);
+      } else {
+        sat.style.display = 'none';
+      }
+    }
+    renderDomains(periodFc.domains);
+    if (luckyEl) luckyEl.style.display = 'none';
+    if (transitsEl) transitsEl.style.display = 'none';
+
+    if (highlightsEl) {
+      highlightsEl.style.display = 'grid';
+      highlightsEl.innerHTML = '';
+
+      const daysBlock = document.createElement('div');
+      daysBlock.className = 'period-block';
+      const dTitle = document.createElement('div');
+      dTitle.className = 'period-block-title';
+      dTitle.textContent = isNe ? 'उत्तम र सावधानी दिनहरू' : 'Peak & Caution Days';
+      const chipWrap = document.createElement('div');
+      chipWrap.className = 'period-chips';
+      for (const pk of periodFc.peakDays) {
+        const ch = document.createElement('span');
+        ch.className = 'period-chip peak';
+        ch.textContent = isNe
+          ? `▲ ${locDigits(pk.bsDayLabel.replace(' BS', ''))} वि.सं. · ${locDigits(pk.score)}`
+          : `▲ ${pk.shortLabel} · ${pk.score}`;
+        chipWrap.appendChild(ch);
+      }
+      for (const cu of periodFc.cautionDays) {
+        const ch = document.createElement('span');
+        ch.className = 'period-chip caution';
+        ch.textContent = isNe
+          ? `▼ ${locDigits(cu.bsDayLabel.replace(' BS', ''))} वि.सं. · ${locDigits(cu.score)}`
+          : `▼ ${cu.shortLabel} · ${cu.score}`;
+        chipWrap.appendChild(ch);
+      }
+      daysBlock.append(dTitle, chipWrap);
+
+      const evBlock = document.createElement('div');
+      evBlock.className = 'period-block';
+      const eTitle = document.createElement('div');
+      eTitle.className = 'period-block-title';
+      eTitle.textContent = uiS.timelineShiftsTitle;
+      const eventsList = isNe ? periodFc.majorEventsNe : periodFc.majorEvents;
+      if (eventsList.length > 0) {
+        const ul = document.createElement('ul');
+        ul.className = 'period-events';
+        for (const evTxt of eventsList) {
+          const li = document.createElement('li');
+          li.textContent = isNe ? locDigits(evTxt) : evTxt;
+          ul.appendChild(li);
+        }
+        evBlock.append(eTitle, ul);
+      } else {
+        const empty = document.createElement('div');
+        empty.style.fontSize = '11.5px';
+        empty.style.color = 'var(--text-dim)';
+        empty.textContent = isNe ? 'यस अवधिमा ठूला ग्रह राशि परिवर्तन छैनन्।' : 'No major outer/inner planet sign ingresses in this span.';
+        evBlock.append(eTitle, empty);
+      }
+
+      highlightsEl.append(daysBlock, evBlock);
+    }
+    if (state.selectedTimelineIdx >= periodFc.series.length) state.selectedTimelineIdx = 0;
+  }
+
+  renderTransitTimeline(periodFc, isNe);
 }
 
 function renderMonthSelectors() {
@@ -858,14 +1994,24 @@ function renderMonth() {
   for (let i = 0; i < 12; i++) {
     const sk = entry.sankrantis[i];
     const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${BS_MONTH_NAMES[i]}</td>
-      <td class="mono">${sk.longitudeDeg}°</td>
-      <td class="mono">${fmtDate(sk.nptDate)} ${sk.nptTime}</td>
-      <td class="mono">${fmtDate(sk.adjustedDay)}</td>
-      <td class="mono">${entry.monthLengths[i]} d</td>
-      <td style="color:var(--text-muted);">${sk.ruleApplied}</td>
-    `;
+    const tdMonth = document.createElement('td');
+    tdMonth.textContent = BS_MONTH_NAMES[i];
+    const tdLon = document.createElement('td');
+    tdLon.className = 'mono';
+    tdLon.textContent = `${sk.longitudeDeg}°`;
+    const tdCross = document.createElement('td');
+    tdCross.className = 'mono';
+    tdCross.textContent = `${fmtDate(sk.nptDate)} ${sk.nptTime}`;
+    const tdAdj = document.createElement('td');
+    tdAdj.className = 'mono';
+    tdAdj.textContent = fmtDate(sk.adjustedDay);
+    const tdLen = document.createElement('td');
+    tdLen.className = 'mono';
+    tdLen.textContent = `${entry.monthLengths[i]} d`;
+    const tdRule = document.createElement('td');
+    tdRule.style.color = 'var(--text-muted)';
+    tdRule.textContent = sk.ruleApplied;
+    tr.append(tdMonth, tdLon, tdCross, tdAdj, tdLen, tdRule);
     tbody.appendChild(tr);
   }
 }
@@ -928,12 +2074,20 @@ function runConvert() {
         same ? `Matches (${fmtDate(altOut)})` : `Differs: ${fmtDate(altOut)}`,
       ],
     ];
-    $('conv-provenance').innerHTML = rows
-      .map(
-        ([k, v]) =>
-          `<div class="kv-row"><span class="kv-key">${k}</span><span class="kv-val">${v}</span></div>`
-      )
-      .join('');
+    const provEl = $('conv-provenance');
+    provEl.innerHTML = '';
+    for (const [k, v] of rows) {
+      const row = document.createElement('div');
+      row.className = 'kv-row';
+      const keySpan = document.createElement('span');
+      keySpan.className = 'kv-key';
+      keySpan.textContent = k;
+      const valSpan = document.createElement('span');
+      valSpan.className = 'kv-val';
+      valSpan.textContent = String(v);
+      row.append(keySpan, valSpan);
+      provEl.appendChild(row);
+    }
     state.inspectedAd = adForWeekday;
   } catch (err) {
     errEl.textContent = err instanceof Error ? err.message : 'Invalid date';
@@ -1403,13 +2557,32 @@ function renderAccuracy() {
     const got = bsToAd(a.bs, 'Surya-Nepal');
     const pass = fmtDate(got) === fmtDate(a.ad);
     const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${a.note}<div class="mono" style="font-size:11px;color:var(--text-dim);">BS ${fmtDate(a.bs)}</div></td>
-      <td class="mono">${fmtDate(a.ad)}</td>
-      <td class="mono">${fmtDate(got)}</td>
-      <td class="${pass ? 'status-ok' : 'status-err'}">${pass ? 'Pass' : 'Diff'}</td>
-      <td style="color:var(--text-muted);">${a.verified ? 'Verified' : 'Pending PDF read (HYA-649)'}</td>
-    `;
+    const tdNote = document.createElement('td');
+    tdNote.textContent = a.note;
+    const subBs = document.createElement('div');
+    subBs.className = 'mono';
+    subBs.style.fontSize = '11px';
+    subBs.style.color = 'var(--text-dim)';
+    subBs.textContent = `BS ${fmtDate(a.bs)}`;
+    tdNote.appendChild(subBs);
+
+    const tdExp = document.createElement('td');
+    tdExp.className = 'mono';
+    tdExp.textContent = fmtDate(a.ad);
+
+    const tdGot = document.createElement('td');
+    tdGot.className = 'mono';
+    tdGot.textContent = fmtDate(got);
+
+    const tdRes = document.createElement('td');
+    tdRes.className = pass ? 'status-ok' : 'status-err';
+    tdRes.textContent = pass ? 'Pass' : 'Diff';
+
+    const tdStatus = document.createElement('td');
+    tdStatus.style.color = 'var(--text-muted)';
+    tdStatus.textContent = a.verified ? 'Verified' : 'Reference cross-check';
+
+    tr.append(tdNote, tdExp, tdGot, tdRes, tdStatus);
     gBody.appendChild(tr);
   }
 
@@ -1424,11 +2597,16 @@ function renderAccuracy() {
     if (ok) matches++;
     const box = document.createElement('div');
     box.className = `f-box${ok ? '' : ' diff'}`;
-    box.innerHTML = `
-      <div class="f-m">${BS_MONTH_NAMES[i].slice(0, 3)}</div>
-      <div class="f-v">${got}</div>
-      <div class="f-ref">${ok ? 'match' : `R17:${ref}`}</div>
-    `;
+    const fm = document.createElement('div');
+    fm.className = 'f-m';
+    fm.textContent = BS_MONTH_NAMES[i].slice(0, 3);
+    const fv = document.createElement('div');
+    fv.className = 'f-v';
+    fv.textContent = String(got);
+    const fref = document.createElement('div');
+    fref.className = 'f-ref';
+    fref.textContent = ok ? 'match' : `ref:${ref}`;
+    box.append(fm, fv, fref);
     strip.appendChild(box);
   }
   const ashadh1 = bsToAd({ year: 2084, month: 3, day: 1 }, 'Surya-Nepal');
@@ -1436,7 +2614,7 @@ function renderAccuracy() {
   $('forecast-summary').textContent = `${matches}/12 months match · Ashadh 1: ${fmtDate(ashadh1)}`;
   $('forecast-note').textContent =
     matches === 12
-      ? `Exact 12/12 match with the frozen R17 BS 2084 forecast (zero fitting). Mesha Sankranti 2085 lands at ${fmtDate(b2085.nptDate)} ${b2085.nptTime} NPT.`
+      ? `Exact 12/12 match with the frozen BS 2084 baseline forecast. Mesha Sankranti 2085 lands at ${fmtDate(b2085.nptDate)} ${b2085.nptTime} NPT.`
       : `${matches}/12 months match. ${12 - matches} month(s) differ; Mesha Sankranti 2085 lands at ${fmtDate(b2085.nptDate)} ${b2085.nptTime} NPT.`;
 
   const refBody = $('ref-scores-tbody');
@@ -2238,12 +3416,26 @@ function renderNepalEclipseMap(eclipses) {
   caption.textContent = bits.join(' · ');
 }
 
+function sanitizeSavedCharts(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, 80) : '';
+    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 80) : '';
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ ...item, id, label });
+  }
+  return out;
+}
+
 function loadSavedCharts() {
   const raw = safeStorageGet(CHARTS_STORAGE_KEY);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return sanitizeSavedCharts(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -2337,6 +3529,7 @@ function renderSavedCharts() {
     box.appendChild(row);
   }
   populateProfileMatchSelectors(list);
+  populateHoroscopeProfileSelect(list);
 }
 
 function populateProfileMatchSelectors(list = loadSavedCharts()) {
@@ -2665,7 +3858,7 @@ function exportShareCardPng(title, subtitle, rows, footerLine, filename) {
 
   ctx.fillStyle = '#E6A23C';
   ctx.font = '700 22px system-ui, sans-serif';
-  ctx.fillText('nMiti 2.0 · Offline Vedic & Bikram Sambat Almanac', 56, 78);
+  ctx.fillText('nMiti · Offline Bikram Sambat & Panchang Almanac', 56, 78);
 
   ctx.fillStyle = '#F3F5F9';
   ctx.font = '700 38px system-ui, sans-serif';
@@ -2801,9 +3994,46 @@ function applyLocale() {
   setText('[data-sky-focus="cina"]', s.focusCina);
   setText('[data-sky-focus="personal"]', s.focusPersonal);
   setText('[data-sky-focus="sky"]', s.focusSky);
-
-  if (state.lang === 'ne' && $('today-bs')) {
-    $('today-bs').textContent = toDevanagariDigits($('today-bs').textContent);
+  setText('#orbit-hint-text', s.orbitHint);
+  setText('#orbit-zoom-reset', s.orbitReset);
+  setText('#orbit-panel-kicker', s.orbitTitle);
+  setText('#today-rise-label', s.sunrise);
+  setText('#today-set-label', s.sunset);
+  setText('#today-lunar-label', s.lunarMonth);
+  setText('#five-limbs-heading', s.fiveLimbs);
+  setText('#five-limbs-sub', s.fiveLimbsSub);
+  setText('#saait-chime-test-btn', s.chimeTest);
+  setText('#saait-chime-preset-label', s.bellPresetLabel);
+  setText('#saait-chime-lead-label', s.chimeAlertLabel);
+  setText('#open-global-saait-btn', s.openGlobalSaaitBtn);
+  setText('#open-next-festivals', s.openFestivalsBtn);
+  setText('#civic-banner-tag', s.civicBannerTag);
+  setText('#offline-banner-text', s.offlineBannerText);
+  setText('#theme-dark-btn', s.themeDark);
+  setText('#theme-paper-btn', s.themePaper);
+  setText('#print-patro-btn', s.printPatroBtn);
+  setText('#prev-month-btn', s.prevMonth);
+  setText('#next-month-btn', s.nextMonth);
+  setText('#conv-run-btn', s.convertRunBtn);
+  setText('#conv-today-btn', s.convertTodayBtn);
+  setText('#conv-copy-btn', s.convertCopyBtn);
+  setText('#golden-heading', s.goldenTitle);
+  setText('#horoscope-kicker', s.horoscopeTitle);
+  setText('#horoscope-subtitle', s.horoscopeSubtitle);
+  setText('#horoscope-profile-label', s.horoscopeProfileLabel);
+  setText('#open-cina-from-today-btn', s.horoscopeSavedBtn);
+  setText('#timeline-title', s.timelineTitle);
+  setText('#timeline-hint', s.timelineHint);
+  setText('#tl-leg-peak', s.timelinePeak);
+  setText('#tl-leg-avg', s.timelineAvg);
+  setText('#tl-leg-caution', s.timelineCaution);
+  const searchEl = $('global-city-search');
+  if (searchEl) searchEl.placeholder = s.searchPlaceholder;
+  document.documentElement.lang = state.lang;
+  syncChimeControlsUi();
+  if (state.view === 'today') {
+    updateSaaitChimeStatus();
+    renderDailyHoroscope();
   }
 }
 
@@ -2867,7 +4097,20 @@ function updateOfflineBanner() {
 
 function initPwaAndInstall() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              showToast('Offline app updated — refresh for latest version');
+            }
+          });
+        });
+      })
+      .catch(() => {});
   }
   updateOfflineBanner();
   window.addEventListener('online', updateOfflineBanner);
@@ -2879,33 +4122,47 @@ function initPwaAndInstall() {
     if (modal) modal.classList.remove('open');
   };
 
-  if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches && installBtn) {
+  const isStandalone =
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true;
+
+  if (isStandalone && installBtn) {
     installBtn.style.display = 'none';
+  }
+
+  const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent || '');
+  if (isIOS && $('pwa-modal-desc')) {
+    $('pwa-modal-desc').textContent =
+      'On iPhone or iPad Safari, tap the Share button in the toolbar, then choose "Add to Home Screen" for full offline app access.';
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    if (installBtn) {
+    if (installBtn && !isStandalone) {
       installBtn.style.display = 'inline-flex';
-      installBtn.textContent = 'Install App';
+      installBtn.textContent = UI_STRINGS[state.lang]?.installApp || 'Install App';
     }
   });
 
   window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
     if (installBtn) installBtn.style.display = 'none';
-    showToast('nMiti 2.0 installed for offline use');
+    showToast('nMiti installed for offline use');
   });
 
   if (installBtn) {
     installBtn.addEventListener('click', async () => {
       if (state.deferredInstallPrompt) {
-        state.deferredInstallPrompt.prompt();
-        const choice = await state.deferredInstallPrompt.userChoice;
-        if (choice?.outcome === 'accepted') {
-          state.deferredInstallPrompt = null;
-          installBtn.style.display = 'none';
+        try {
+          await state.deferredInstallPrompt.prompt();
+          const choice = await state.deferredInstallPrompt.userChoice;
+          if (choice?.outcome === 'accepted') {
+            state.deferredInstallPrompt = null;
+            installBtn.style.display = 'none';
+          }
+        } catch {
+          if (modal) modal.classList.add('open');
         }
         return;
       }
@@ -3131,7 +4388,7 @@ if ($('save-cina-card-btn')) {
         ['Manglik / Kaalsarpa', `${d.doshas?.manglik.status || 'None'} / ${d.doshas?.kaalsarpa.present ? d.doshas.kaalsarpa.type : 'None'}`],
         ['Ashtakavarga Total', `${d.ashtakavarga.grandTotal} Bindus`],
       ],
-      `nMiti 2.0 (${d.profile}) · Deterministic astronomical coordinates`,
+      `nMiti (${d.profile}) · Deterministic astronomical coordinates`,
       `nmiti-cina-${d.bs.year}-${pad(d.bs.month)}-${pad(d.bs.day)}.png`
     );
   });
@@ -3168,10 +4425,10 @@ document.querySelectorAll('[data-profile]').forEach((btn) => {
     });
     $('ribbon-status').textContent =
       state.profile === 'Surya-Nepal'
-        ? 'Surya Siddhanta (bija -4) · Pending NPNS PDF verification'
+        ? 'Surya Siddhanta · Offline local engine'
         : state.profile === 'Ketaki-Nepal'
-          ? 'Ketaki Grahaganit (NPNS BS 2083 transitional standard) · Isolated profile'
-          : 'Modern-Drik (Meeus series, Lahiri ayanamsa) · Comparison profile';
+          ? 'Ketaki Grahaganit · Isolated comparison profile'
+          : 'Modern-Drik (Lahiri ayanamsa) · Comparison profile';
     renderCurrentView();
   });
 });
@@ -3302,6 +4559,7 @@ if (eclipseYearInput) {
 document.querySelectorAll('[data-lang]').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.lang = btn.dataset.lang;
+    safeStorageSet(LANG_STORAGE_KEY, state.lang);
     document.querySelectorAll('[data-lang]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lang === state.lang);
     });
@@ -3456,6 +4714,9 @@ if ($('backup-file-input')) {
     const statusEl = $('backup-status');
     if (!file) return;
     try {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error('Backup file exceeds the 5 MB safety limit');
+      }
       const text = await file.text();
       const parsed = JSON.parse(text);
       let restored;
@@ -3469,21 +4730,23 @@ if ($('backup-file-input')) {
       } else {
         throw new Error('Unrecognized backup file');
       }
-      if (Array.isArray(restored.charts)) {
-        const mergedCharts = [...restored.charts, ...loadSavedCharts()].filter(
-          (c, i, arr) => arr.findIndex((x) => x.id === c.id) === i
-        );
+      const validCharts = sanitizeSavedCharts(restored?.charts);
+      const validCities = sanitizeCustomCities(restored?.customCities);
+      if (validCharts.length > 0) {
+        const mergedCharts = [...validCharts, ...loadSavedCharts()]
+          .filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i)
+          .slice(0, 100);
         saveSavedCharts(mergedCharts);
       }
-      if (Array.isArray(restored.customCities)) {
-        const mergedCities = [...restored.customCities, ...loadCustomCities()].filter(
-          (c, i, arr) => arr.findIndex((x) => x.id === c.id) === i
-        );
+      if (validCities.length > 0) {
+        const mergedCities = [...validCities, ...loadCustomCities()]
+          .filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i)
+          .slice(0, 100);
         saveCustomCities(mergedCities);
         populateCitySelectors();
       }
       renderSavedCharts();
-      if (statusEl) statusEl.textContent = `Restored ${restored.charts?.length || 0} chart(s) and ${restored.customCities?.length || 0} custom city pin(s).`;
+      if (statusEl) statusEl.textContent = `Restored ${validCharts.length} chart(s) and ${validCities.length} custom city pin(s).`;
       showToast('Backup restored on-device');
     } catch (err) {
       if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'Restore failed';
@@ -3551,7 +4814,47 @@ syncSelectedCity(state.selectedCityId, false);
 $('conv-year').value = String(state.todayNpt.bs.year);
 $('conv-month').value = String(state.todayNpt.bs.month);
 $('conv-day').value = String(state.todayNpt.bs.day);
+const horoscopeProfileSel = $('horoscope-profile-select');
+if (horoscopeProfileSel) {
+  horoscopeProfileSel.addEventListener('change', (e) => {
+    state.horoscopeChoice = e.target.value;
+    safeStorageSet(HOROSCOPE_CHOICE_KEY, state.horoscopeChoice);
+    renderDailyHoroscope();
+  });
+}
+
+const openCinaFromTodayBtn = $('open-cina-from-today-btn');
+if (openCinaFromTodayBtn) {
+  openCinaFromTodayBtn.addEventListener('click', () => {
+    setView('sky');
+    applySkyFocus('cina');
+    $('ws-kundali')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+const savedLang = safeStorageGet(LANG_STORAGE_KEY);
+if (savedLang === 'en' || savedLang === 'ne') {
+  state.lang = savedLang;
+  document.querySelectorAll('[data-lang]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.lang === state.lang);
+  });
+}
+const savedHorizon = safeStorageGet(HOROSCOPE_HORIZON_KEY);
+if (savedHorizon && ['daily', 'weekly', 'monthly'].includes(savedHorizon)) {
+  state.horoscopeHorizon = savedHorizon;
+}
+
+document.querySelectorAll('[data-horoscope-horizon]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.horoscopeHorizon = btn.dataset.horoscopeHorizon;
+    state.selectedTimelineIdx = 0;
+    safeStorageSet(HOROSCOPE_HORIZON_KEY, state.horoscopeHorizon);
+    renderDailyHoroscope();
+  });
+});
+
 initOrbitInteractions();
+initSaaitChimeAlerts();
 initPwaAndInstall();
 renderSavedCharts();
 renderGunMilan();

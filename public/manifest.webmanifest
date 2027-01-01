@@ -1,14 +1,18 @@
 {
   "id": "/",
-  "name": "nMiti 2.0 — Nepali Calendar, Panchang, Global Saait & Kundali",
-  "short_name": "nMiti 2.0",
-  "description": "Offline-first proof-carrying Bikram Sambat calendar, Panchang, Global Saait, Owned Maps, and Nepali Cina / Kundali engine.",
+  "name": "nMiti — Nepali Calendar & Panchang",
+  "short_name": "nMiti",
+  "description": "Offline-first Bikram Sambat calendar, Panchang, Global Saait world map, and Nepali Cina / Kundali workbench.",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0B0E17",
   "theme_color": "#0B0E17",
   "orientation": "any",
+  "prefer_related_applications": false,
+  "categories": ["utilities", "productivity", "lifestyle"],
   "icons": [
     {
       "src": "/icon.svg",

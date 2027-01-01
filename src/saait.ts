@@ -677,4 +677,138 @@ export function resolveGlobalSaaitMatrix(
   return cities.map((c) => resolveGlobalSaaitForCity(bsYear, festivalId, c, profile));
 }
 
+/**
+ * Convert a resolved GlobalSaaitResult local date & peak HH:MM time into UTC epoch milliseconds.
+ */
+export function getSaaitPeakUtcMs(saait: Pick<GlobalSaaitResult, 'localAd' | 'peakTimeLocal' | 'utcOffsetHours'>): number {
+  const [hStr, mStr] = saait.peakTimeLocal.split(':');
+  const hh = Number.parseInt(hStr ?? '0', 10) || 0;
+  const mm = Number.parseInt(mStr ?? '0', 10) || 0;
+  const localAsUtcMs = Date.UTC(saait.localAd.year, saait.localAd.month - 1, saait.localAd.day, hh, mm, 0, 0);
+  return localAsUtcMs - Math.round(saait.utcOffsetHours * 3600_000);
+}
+
+export type ChimeBellPreset =
+  | 'singing-bowl'
+  | 'temple-bell'
+  | 'shankha-pad'
+  | 'gentle-chime';
+
+export interface ChimeBellPresetMeta {
+  id: ChimeBellPreset;
+  label: string;
+  labelNe: string;
+  description: string;
+  descriptionNe: string;
+}
+
+export const CHIME_BELL_PRESETS: readonly ChimeBellPresetMeta[] = [
+  {
+    id: 'singing-bowl',
+    label: 'Singing Bowl',
+    labelNe: 'सिंगिङ बाउल',
+    description: 'Warm Himalayan bowl resonance (396/528/792 Hz)',
+    descriptionNe: 'मधुर हिमाली बाउलको गुन्जन',
+  },
+  {
+    id: 'temple-bell',
+    label: 'Temple Bell (Ghanta)',
+    labelNe: 'मन्दिर घण्ट',
+    description: 'Crisp bronze ghanta overtones with gentle decay',
+    descriptionNe: 'काँसको घण्टको पवित्र ध्वनि',
+  },
+  {
+    id: 'shankha-pad',
+    label: 'Shankha Drone',
+    labelNe: 'शङ्ख ध्वनि',
+    description: 'Soft conch-inspired harmonic fifth pad',
+    descriptionNe: 'शान्त शङ्ख-प्रेरित गुन्जन',
+  },
+  {
+    id: 'gentle-chime',
+    label: 'Soft Chime',
+    labelNe: 'हल्का झंकार',
+    description: 'Two-note tranquil wind chime cue',
+    descriptionNe: 'दुई-स्वरको हल्का झंकार',
+  },
+];
+
+export interface SaaitChimeEvaluation {
+  saait: GlobalSaaitResult;
+  peakUtcMs: number;
+  minutesUntilPeak: number;
+  status: 'upcoming' | 'window-open' | 'peak-now' | 'passed';
+  shouldChime: boolean;
+  alertKey: string;
+  label: string;
+  labelNe: string;
+}
+
+/**
+ * Evaluate whether an auspicious Saait peak window warrants a subtle chime alert right now.
+ * Prevents duplicate chimes via the caller-supplied firedKeys set.
+ */
+export function evaluateSaaitChimeAlert(
+  saaits: readonly GlobalSaaitResult[],
+  nowUtcMs: number,
+  leadMinutes = 15,
+  firedKeys: ReadonlySet<string> = new Set()
+): SaaitChimeEvaluation | null {
+  if (saaits.length === 0) return null;
+  const clampedLead = Math.max(0, Math.min(180, Math.round(leadMinutes)));
+  const candidates = saaits
+    .map((s) => {
+      const peakUtcMs = getSaaitPeakUtcMs(s);
+      const minutesUntilPeak = Math.round((peakUtcMs - nowUtcMs) / 60_000);
+      return { saait: s, peakUtcMs, minutesUntilPeak };
+    })
+    .sort((a, b) => a.peakUtcMs - b.peakUtcMs);
+
+  // Pick the first Saait that hasn't passed by more than 10 minutes
+  const next = candidates.find((c) => c.minutesUntilPeak >= -10) ?? candidates[candidates.length - 1];
+  const { saait, peakUtcMs, minutesUntilPeak } = next;
+  const alertKey = `${saait.city.id}:${saait.festivalId}:${saait.bsYear}:${clampedLead}`;
+
+  let status: SaaitChimeEvaluation['status'] = 'upcoming';
+  if (minutesUntilPeak < -10) {
+    status = 'passed';
+  } else if (minutesUntilPeak >= -5 && minutesUntilPeak <= 2) {
+    status = 'peak-now';
+  } else if (minutesUntilPeak > 2 && minutesUntilPeak <= clampedLead) {
+    status = 'window-open';
+  }
+
+  const shouldChime =
+    (status === 'peak-now' || status === 'window-open') && !firedKeys.has(alertKey);
+
+  const label =
+    status === 'peak-now'
+      ? `${saait.festivalName} peak now (${saait.peakTimeLocal} ${saait.tzLabel})`
+      : status === 'window-open'
+        ? `${saait.festivalName} peak in ${minutesUntilPeak} min (${saait.peakTimeLocal} ${saait.tzLabel})`
+        : status === 'upcoming'
+          ? `Next peak: ${saait.festivalName} on ${formatDateStr(saait.localAd)} · ${saait.peakTimeLocal} ${saait.tzLabel}`
+          : `${saait.festivalName} peak passed`;
+
+  const labelNe =
+    status === 'peak-now'
+      ? `${saait.festivalNameNe} मुख्य साइत अहिले (${saait.peakTimeLocal} ${saait.tzLabel})`
+      : status === 'window-open'
+        ? `${saait.festivalNameNe} साइत ${minutesUntilPeak} मिनेटमा (${saait.peakTimeLocal} ${saait.tzLabel})`
+        : status === 'upcoming'
+          ? `आगामी साइत: ${saait.festivalNameNe} · ${formatDateStr(saait.localAd)} · ${saait.peakTimeLocal}`
+          : `${saait.festivalNameNe} साइत बितिसक्यो`;
+
+  return {
+    saait,
+    peakUtcMs,
+    minutesUntilPeak,
+    status,
+    shouldChime,
+    alertKey,
+    label,
+    labelNe,
+  };
+}
+
 export { signedDiffDeg };
