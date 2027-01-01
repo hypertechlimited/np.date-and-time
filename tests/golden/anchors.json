@@ -1,0 +1,37 @@
+{
+  "version": "2082-83-official",
+  "description": "Golden test anchors from official Nepal Panchanga Nirnayak Samiti almanac",
+  "source": {
+    "document": "NPNS Almanac",
+    "years": [2082, 2083],
+    "status": "pending-reader-verification"
+  },
+  "anchors": [
+    {
+      "bs": { "year": 2082, "month": 1, "day": 1 },
+      "ad": { "year": 2025, "month": 4, "day": 14 },
+      "note": "Nepali New Year 2082 (Baisakh 1)",
+      "source": "NPNS Almanac 2082, p.1",
+      "verified": false
+    },
+    {
+      "bs": { "year": 2082, "month": 12, "day": 30 },
+      "ad": { "year": 2026, "month": 4, "day": 13 },
+      "note": "Last day of BS 2082 (Chaitra 30)",
+      "source": "NPNS Almanac 2082, p.365",
+      "verified": false
+    },
+    {
+      "bs": { "year": 2083, "month": 1, "day": 1 },
+      "ad": { "year": 2026, "month": 4, "day": 14 },
+      "note": "Nepali New Year 2083 (Baisakh 1)",
+      "source": "NPNS Almanac 2083, p.1",
+      "verified": false
+    }
+  ],
+  "notes": [
+    "These anchors are PLACEHOLDERS based on known calendar patterns.",
+    "They MUST be verified against official NPNS almanac PDFs before use.",
+    "See HYA-649 for verification status."
+  ]
+}

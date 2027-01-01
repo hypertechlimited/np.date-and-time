@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>nMiti 2.0 — Project Progress</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      color: #eee;
+      min-height: 100vh;
+      padding: 2rem;
+    }
+    .container { max-width: 1000px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 3rem; }
+    h1 {
+      font-size: 2.5rem;
+      background: linear-gradient(135deg, #f2994a, #f2c94c);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 0.5rem;
+    }
+    .subtitle { color: #888; font-size: 1.1rem; }
+    .badge {
+      display: inline-block;
+      background: #f2994a;
+      color: #1a1a2e;
+      padding: 0.3rem 1rem;
+      border-radius: 20px;
+      font-weight: 600;
+      margin-top: 1rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 2rem;
+    }
+    .card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      padding: 1.5rem;
+    }
+    .card h2 {
+      font-size: 1.1rem;
+      color: #f2994a;
+      margin-bottom: 1rem;
+    }
+    .card p { color: #aaa; line-height: 1.6; }
+    .milestone {
+      display: flex;
+      align-items: center;
+      padding: 1rem;
+      background: rgba(255,255,255,0.03);
+      border-radius: 8px;
+      margin-bottom: 0.5rem;
+    }
+    .milestone .status { margin-right: 1rem; font-size: 1.5rem; }
+    .milestone .info { flex: 1; }
+    .milestone .info h3 { font-size: 1rem; margin-bottom: 0.2rem; }
+    .milestone .info p { font-size: 0.85rem; color: #888; }
+    .progress-bar {
+      height: 6px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 3px;
+      margin-top: 0.5rem;
+      overflow: hidden;
+    }
+    .progress-bar .fill {
+      height: 100%;
+      background: linear-gradient(90deg, #f2994a, #f2c94c);
+      border-radius: 3px;
+    }
+    .links { text-align: center; margin-top: 2rem; }
+    .links a {
+      color: #f2994a;
+      text-decoration: none;
+      margin: 0 1rem;
+    }
+    .links a:hover { text-decoration: underline; }
+    footer {
+      text-align: center;
+      margin-top: 3rem;
+      color: #555;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🇳🇵 nMiti 2.0</h1>
+      <p class="subtitle">Verified Nepali Calendar, Panchang and Jyotish</p>
+      <span class="badge">🔄 M0 Proof — In Progress</span>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h2>📖 Vision</h2>
+        <p>A Nepali calendar and panchang that matches the official almanac — where every answer shows its rule, source, and confidence.</p>
+      </div>
+      <div class="card">
+        <h2>🎯 Current Phase</h2>
+        <p><strong>M0 Proof:</strong> Building golden test dataset from official Nepal Panchanga Nirnayak Samiti almanac PDFs.</p>
+      </div>
+      <div class="card">
+        <h2>🔗 Links</h2>
+        <p>
+          <a href="https://github.com/hypertechlimited/np.date-and-time" target="_blank">GitHub Repo</a><br>
+          <a href="https://linear.app/hyamuji/project/nmiti-20-verified-nepali-calendar-panchang-and-jyotish-c4bdb196398c" target="_blank">Linear Project</a>
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🗺️ Roadmap</h2>
+      <div class="milestone">
+        <span class="status">🔄</span>
+        <div class="info">
+          <h3>M0 — Proof</h3>
+          <p>PDFs read, rules cited, blind test published</p>
+          <div class="progress-bar"><div class="fill" style="width: 30%"></div></div>
+        </div>
+      </div>
+      <div class="milestone">
+        <span class="status">⏳</span>
+        <div class="info">
+          <h3>M1 — Engine</h3>
+          <p>BS conversion and tithi with golden tests in CI</p>
+          <div class="progress-bar"><div class="fill" style="width: 0%"></div></div>
+        </div>
+      </div>
+      <div class="milestone">
+        <span class="status">⏳</span>
+        <div class="info">
+          <h3>M2 — Panchang & Festivals</h3>
+          <p>Five limbs, lunar months, festival rules</p>
+          <div class="progress-bar"><div class="fill" style="width: 0%"></div></div>
+        </div>
+      </div>
+      <div class="milestone">
+        <span class="status">⏳</span>
+        <div class="info">
+          <h3>M3 — Product</h3>
+          <p>API and web app live</p>
+          <div class="progress-bar"><div class="fill" style="width: 0%"></div></div>
+        </div>
+      </div>
+      <div class="milestone">
+        <span class="status">⏳</span>
+        <div class="info">
+          <h3>M4 — Jyotish</h3>
+          <p>Verified lagna and graha calculations</p>
+          <div class="progress-bar"><div class="fill" style="width: 0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="links">
+      <a href="https://github.com/hypertechlimited/np.date-and-time">📦 Repository</a>
+      <a href="https://linear.app/hyamuji/project/nmiti-20-verified-nepali-calendar-panchang-and-jyotish-c4bdb196398c">📋 Linear</a>
+    </div>
+
+    <footer>
+      <p>nMiti 2.0 — "Miti" means "date" in Nepali</p>
+      <p>Last updated: January 2027</p>
+    </footer>
+  </div>
+</body>
+</html>
