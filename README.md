@@ -92,7 +92,9 @@ From research (R17), tested against official 2082-83 almanac:
 | [ROADMAP.md](docs/ROADMAP.md) | Milestones and timeline |
 | [DESIGN.md](docs/DESIGN.md) | Architecture and design principles |
 | [SPEC.md](docs/SPEC.md) | Calendar algorithm specification |
-| [LINEAR.md](docs/LINEAR.md) | Linear project sync reference |
+| [LINEAR.md](docs/LINEAR.md) | Linear sync index |
+| [LINEAR_ISSUES.md](docs/LINEAR_ISSUES.md) | All 19 Linear issues (full mirror) |
+| [LINEAR_RESOURCES.md](docs/LINEAR_RESOURCES.md) | All 8 Linear documents (full mirror) |
 
 ---
 
