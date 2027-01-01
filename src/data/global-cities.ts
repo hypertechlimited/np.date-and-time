@@ -514,3 +514,63 @@ export function getGlobalCityById(
     GLOBAL_CITIES[0]
   );
 }
+
+/**
+ * Great-circle distance in kilometers between two WGS84 lat/lon points.
+ */
+export function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371.0088;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  return R * c;
+}
+
+export interface NearestCityMatch {
+  city: GlobalCity;
+  distanceKm: number;
+}
+
+/**
+ * Find the closest offline observer city to arbitrary WGS84 coordinates.
+ * Validates coordinate bounds and checks custom cities alongside GLOBAL_CITIES.
+ */
+export function findNearestGlobalCity(
+  latDeg: number,
+  lonDeg: number,
+  extraCities: readonly GlobalCity[] = []
+): NearestCityMatch {
+  if (!Number.isFinite(latDeg) || latDeg < -90 || latDeg > 90) {
+    throw new Error('Latitude must be a finite number between -90 and 90.');
+  }
+  if (!Number.isFinite(lonDeg) || lonDeg < -180 || lonDeg > 180) {
+    throw new Error('Longitude must be a finite number between -180 and 180.');
+  }
+
+  const pool = extraCities.length > 0 ? [...extraCities, ...GLOBAL_CITIES] : GLOBAL_CITIES;
+  let best = pool[0];
+  let bestDist = Infinity;
+
+  for (const city of pool) {
+    const dist = haversineDistanceKm(latDeg, lonDeg, city.latDeg, city.lonDeg);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = city;
+    }
+  }
+
+  return {
+    city: best,
+    distanceKm: Math.round(bestDist * 10) / 10,
+  };
+}
+

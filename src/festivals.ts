@@ -477,8 +477,9 @@ export function resolveFestivalsForYear(
   // Precompute true daily astronomical anchor instants & Purnimanta month indices
   const days = Array.from({ length: total }, (_, offset) => {
     const ad = addAdDays(startAd, offset);
-    const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
-    const nextSunriseJdUtc = computeSunriseSunsetUtc(addAdDays(ad, 1), observer.latDeg, observer.lonDeg).sunriseJdUtc;
+    const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+    const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
+    const nextSunriseJdUtc = computeSunriseSunsetUtc(addAdDays(ad, 1), observer.latDeg, observer.lonDeg, atm).sunriseJdUtc;
     const dayLen = sunsetJdUtc - sunriseJdUtc;
     const nightLen = nextSunriseJdUtc - sunsetJdUtc;
 
@@ -663,12 +664,13 @@ export function resolveEkadashisForYear(
 
   for (let offset = 0; offset < entry.totalDays; offset++) {
     const ad = addAdDays(entry.startAD, offset);
-    const { sunriseJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
+    const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+    const { sunriseJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
     const tSunrise = tithiAt(sunriseJdUtc, profile);
     if (tSunrise !== 11 && tSunrise !== 26) continue;
 
     // Skip if yesterday already started the same Ekadashi (Vriddhi) — emit once with Smarta/Vaishnava split
-    const prevSunrise = computeSunriseSunsetUtc(addAdDays(ad, -1), observer.latDeg, observer.lonDeg).sunriseJdUtc;
+    const prevSunrise = computeSunriseSunsetUtc(addAdDays(ad, -1), observer.latDeg, observer.lonDeg, atm).sunriseJdUtc;
     if (tithiAt(prevSunrise, profile) === tSunrise) continue;
 
     if (sunriseJdUtc < cachedPrevNm || sunriseJdUtc >= cachedNextNm) {
@@ -744,7 +746,8 @@ export function resolvePitruPakshaForYear(
 
   const windowDays = Array.from({ length: entry.totalDays }, (_, offset) => {
     const ad = addAdDays(entry.startAD, offset);
-    const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
+    const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+    const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
     if (sunriseJdUtc < cachedPrevNm || sunriseJdUtc >= cachedNextNm) {
       const nm = findNewMoonBracketing(sunriseJdUtc, profile);
       cachedPrevNm = nm.prevNewMoonJd;

@@ -17,7 +17,7 @@ import {
 import { getRajpatraHolidays } from './data/rajpatra-holidays';
 import { resolveEkadashisForYear, resolveFestivalsForYear } from './festivals';
 import { resolveAllMajorSaaitsForCity } from './saait';
-import type { CalendarProfile, DateParts } from './types';
+import type { CalendarProfile, DateParts, EclipseEvent, ObserverLocation } from './types';
 
 function fmtIcsDate(d: DateParts): string {
   return `${d.year}${String(d.month).padStart(2, '0')}${String(d.day).padStart(2, '0')}`;
@@ -238,3 +238,79 @@ export function generateGlobalSaaitIcs(
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
 }
+
+function jdToIcsStamp(jd: number): string {
+  const ms = (jd - 2440587.5) * 86_400_000;
+  const dt = new Date(ms);
+  return (
+    `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, '0')}${String(dt.getUTCDate()).padStart(2, '0')}` +
+    `T${String(dt.getUTCHours()).padStart(2, '0')}${String(dt.getUTCMinutes()).padStart(2, '0')}${String(dt.getUTCSeconds()).padStart(2, '0')}Z`
+  );
+}
+
+/**
+ * Generate an RFC 5545 .ics calendar invite for a Solar or Lunar eclipse
+ * (with exact C1–C4 UTC window, Totality C2–C3 notes, Sutak alert, and 1h VALARM).
+ */
+export function generateEclipseIcs(
+  event: EclipseEvent,
+  observerName = 'Kathmandu, Nepal'
+): string {
+  const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const halfSpanDays = Math.max(1 / 48, event.durationMinutes / 2880);
+  const c1Jd = event.contactStartJdUtc ?? event.maxJdUtc - halfSpanDays;
+  const c4Jd = event.contactEndJdUtc ?? event.maxJdUtc + halfSpanDays;
+  const dStr = `${event.nptDate.year}${String(event.nptDate.month).padStart(2, '0')}${String(event.nptDate.day).padStart(2, '0')}`;
+  const kindCap = event.kind === 'lunar' ? 'Lunar Eclipse' : 'Solar Eclipse';
+  const phaseCap = event.phaseType.charAt(0).toUpperCase() + event.phaseType.slice(1);
+  const summary = `${phaseCap} ${kindCap} (Max ${event.nptTime} NPT)`;
+  const desc = [
+    `Observer: ${observerName} (${event.visibleLocally ? `Visible, alt ${event.bodyAltitudeDeg} deg` : `Below horizon, alt ${event.bodyAltitudeDeg} deg`})`,
+    `Magnitude: ${event.magnitude.toFixed(3)}${event.obscurationPct !== undefined ? ` | Obscuration: ${event.obscurationPct}%` : ''}`,
+    `Contacts (NPT): C1 ${event.contactStartNpt ?? '--'} | Max ${event.nptTime} | C4 ${event.contactEndNpt ?? '--'}`,
+    event.c2Npt && event.c3Npt ? `Totality/Annularity (C2-C3): ${event.c2Npt} - ${event.c3Npt} NPT` : '',
+    event.sutakStartNpt && event.sutakEndNpt ? `Classical Sutak Window: ${event.sutakStartNpt} - ${event.sutakEndNpt} NPT` : 'Classical Sutak: None locally',
+    `Rule: ${event.rule}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//nMiti 2.0//Eclipse & Grahana Engine//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(summary)}`,
+    'X-WR-TIMEZONE:Asia/Kathmandu',
+    'BEGIN:VEVENT',
+    `UID:eclipse-${event.kind}-${event.phaseType}-${dStr}@nmiti.dev`,
+    `DTSTAMP:${nowStamp}`,
+    `DTSTART:${jdToIcsStamp(c1Jd)}`,
+    `DTEND:${jdToIcsStamp(c4Jd)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(desc)}`,
+    `LOCATION:${escapeIcsText(observerName)}`,
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'TRIGGER:-PT60M',
+    `DESCRIPTION:${escapeIcsText(`${summary} begins in 60 minutes (${event.contactStartNpt ?? event.nptTime} NPT)`)}`,
+    'END:VALARM',
+  ];
+
+  if (event.visibleLocally && event.sutakStartJdUtc) {
+    lines.push(
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      `TRIGGER;VALUE=DATE-TIME:${jdToIcsStamp(event.sutakStartJdUtc)}`,
+      `DESCRIPTION:${escapeIcsText(`Sutak Kaal begins for ${summary} (${event.sutakStartNpt} NPT)`)}`,
+      'END:VALARM'
+    );
+  }
+
+  lines.push('END:VEVENT', 'END:VCALENDAR');
+  return lines.join('\r\n') + '\r\n';
+}
+
+export type { ObserverLocation };
+

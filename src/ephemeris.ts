@@ -22,6 +22,7 @@ import {
   computeSunriseSunsetUtc,
   computeSuryaAyanamsaDeg,
   computeSuryaNepal,
+  estimateDeltaTSeconds,
   formatNptTime,
   gregorianToJd,
   norm360,
@@ -29,6 +30,8 @@ import {
   signedDiffDeg,
   UJJAIN_LON,
 } from './astronomy';
+
+export { estimateDeltaTSeconds };
 import { GLOBAL_CITIES } from './data/global-cities';
 import type {
   CalendarProfile,
@@ -156,43 +159,7 @@ export function computeNavamshaIndex(siderealLonDeg: number): number {
   return Math.floor(norm / (360 / 108)) % 12;
 }
 
-/**
- * NASA Espenak & Meeus polynomial approximation for ΔT = TT - UTC (seconds).
- */
-export function estimateDeltaTSeconds(year: number): number {
-  if (year >= 2005 && year < 2050) {
-    const t = year - 2000;
-    return 62.92 + 0.32217 * t + 0.005589 * t * t;
-  }
-  if (year >= 2050 && year <= 2150) {
-    return -20 + 32 * ((year - 1820) / 100) ** 2 - 0.5628 * (2150 - year);
-  }
-  if (year >= 1986 && year < 2005) {
-    const t = year - 2000;
-    return (
-      63.86 +
-      0.3345 * t -
-      0.060374 * t * t +
-      0.0017275 * t ** 3 +
-      0.000651814 * t ** 4 +
-      0.00002373599 * t ** 5
-    );
-  }
-  if (year >= 1961 && year < 1986) {
-    const t = year - 1975;
-    return 45.45 + 1.067 * t - (t * t) / 260 - t ** 3 / 718;
-  }
-  if (year >= 1941 && year < 1961) {
-    const t = year - 1950;
-    return 29.07 + 0.407 * t - (t * t) / 233 + t ** 3 / 2547;
-  }
-  if (year >= 1900 && year < 1941) {
-    const t = year - 1900;
-    return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t ** 3 - 0.000197 * t ** 4;
-  }
-  const u = (year - 1820) / 100;
-  return -20 + 32 * u * u;
-}
+// estimateDeltaTSeconds is imported from ./astronomy as the single source of truth.
 
 /**
  * Meeus Ch. 22 principal nutation in longitude (Δψ), obliquity (Δε),

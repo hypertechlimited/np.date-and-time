@@ -134,7 +134,18 @@ export {
   convertGhadiPalaBirthRecord,
 } from './jyotish';
 
-export { findEclipsesInYear } from './eclipses';
+export {
+  findEclipsesInYear,
+  computeEclipseVisibilityMap,
+  findUpcomingEclipse,
+  evaluateEclipseCountdown,
+} from './eclipses';
+export type {
+  EclipseVisibilityMap,
+  UpcomingEclipseQuery,
+  EclipseCountdownStage,
+  EclipseCountdownState,
+} from './eclipses';
 
 export {
   BS_MIN_YEAR,
@@ -190,9 +201,10 @@ export {
   generateEkadashiIcs,
   generateRajpatraIcs,
   generateGlobalSaaitIcs,
+  generateEclipseIcs,
 } from './ics';
 
-export { toDevanagariDigits, fromDevanagariDigits, UI_STRINGS } from './i18n';
+export { toDevanagariDigits, fromDevanagariDigits, WEEKDAY_SHORT, AD_MONTH_LABELS, UI_STRINGS } from './i18n';
 export type { Locale } from './i18n';
 
 export { validateGoldenAnchorsSchema, runHistoricalBenchmark } from './benchmarks';
@@ -252,12 +264,15 @@ export {
   searchGlobalCities,
   resolveCityUtcOffsetHours,
   getGlobalCityById,
+  haversineDistanceKm,
+  findNearestGlobalCity,
 } from './data/global-cities';
 export type {
   WorldRegion,
   GlobalCity,
   WorldLandmass,
   CustomCityInput,
+  NearestCityMatch,
 } from './data/global-cities';
 
 export { PUBLISHED_SAAIT_REFS, findPublishedSaaitRef } from './data/saait-references';
@@ -314,3 +329,54 @@ export type {
 
 export { encryptBackupPayload, decryptBackupPayload } from './backup';
 export type { EncryptedBackupEnvelope } from './backup';
+
+export { SECONDARY_REFERENCE_BENCHMARKS } from './data/secondary-benchmarks';
+export type { AnchorSourceType, VerificationAnchor } from './data/secondary-benchmarks';
+
+export {
+  parseAnchorInput,
+  scoreVerificationAnchors,
+  buildVerificationReportJson,
+} from './verification';
+export type {
+  AnchorParseResult,
+  ProfileAnchorResult,
+  ScoredAnchorRow,
+  ProfileAggregateScore,
+  VerificationScoreReport,
+} from './verification';
+
+export { buildThreeProfileYearDiff } from './profile-diff';
+export type {
+  ThreeProfileDisagreementRow,
+  ThreeProfileYearDiffReport,
+} from './profile-diff';
+
+export { planRecurringTithiDates, generateTithiPlannerIcs } from './reminders';
+export type {
+  TithiReminderKind,
+  TithiPlannerInput,
+  PlannedTithiOccurrence,
+  TithiPlannerResult,
+} from './reminders';
+
+export {
+  sanitizeCustomEvents,
+  resolveCustomEventsForBsYear,
+  resolveCustomEventsForAdDate,
+  generateCustomEventsIcs,
+  generateCustomEventsCsv,
+} from './custom-events';
+export type {
+  CustomEventCategory,
+  CustomEventRecurrence,
+  CustomEventRule,
+  ResolvedCustomEvent,
+} from './custom-events';
+
+export {
+  generateMonthPanchangCsv,
+  generateProfileDiffCsv,
+  generateEclipsesCsv,
+} from './exports';
+

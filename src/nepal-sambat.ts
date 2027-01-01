@@ -59,9 +59,10 @@ export function deriveNepalSambat(
   const isShukla = tithiIndex1to30 <= 15;
   const tithiDay = isShukla ? tithiIndex1to30 : tithiIndex1to30 - 15;
 
-  // Epoch: NS 1 started on Oct 20, 879 CE (880 CE offset after Kartik Shukla Pratipada).
-  // Jan–Oct (before Kachhala) -> ad.year - 880; Kachhala onward -> ad.year - 879.
-  const inLateGregorian = ad.month >= 10 && (nsMonthIndex <= 2 || (nsMonthIndex === 11 && ad.month >= 11));
+  // Epoch: NS 1 started on Oct 20, 879 CE (880 CE offset before Kartik Shukla Pratipada).
+  // Kachhala (0), Thinla (1), and Pohela (2) in Oct–Dec belong to the new NS year (ad.year - 879);
+  // Kaula (11) always precedes Kachhala, so it remains (ad.year - 880) even if it reaches November.
+  const inLateGregorian = ad.month >= 10 && nsMonthIndex <= 2;
   const nsYear = inLateGregorian ? ad.year - 879 : ad.year - 880;
 
   return {

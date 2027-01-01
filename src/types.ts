@@ -351,6 +351,12 @@ export interface EclipseEvent {
   bodyAltitudeDeg: number;
   contactStartNpt?: string;
   contactEndNpt?: string;
+  /** Exact UTC Julian Days for contact instants & Sutak start */
+  contactStartJdUtc?: number;
+  contactEndJdUtc?: number;
+  c2JdUtc?: number;
+  c3JdUtc?: number;
+  sutakStartJdUtc?: number;
   /** Estimated C2 (totality/annularity start) NPT time when applicable */
   c2Npt?: string;
   /** Estimated C3 (totality/annularity end) NPT time when applicable */

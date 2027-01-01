@@ -291,10 +291,11 @@ function computeLocalClockEvents(
   yamagandaStartJd: number;
   yamagandaEndJd: number;
   dow: number;
+  polarState: 'normal' | 'polar-day' | 'polar-night';
 } {
   const tzOffsetHours = resolveCityUtcOffsetHours(city, localAd);
   // Check localAd (and if high positive longitude shifts UTC day, computeSunriseSunsetUtc still solves for localAd)
-  const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(
+  const { sunriseJdUtc, sunsetJdUtc, polarState } = computeSunriseSunsetUtc(
     localAd,
     city.latDeg,
     city.lonDeg,
@@ -308,7 +309,8 @@ function computeLocalClockEvents(
     { elevationM: city.elevationM }
   ).sunriseJdUtc;
 
-  const dayLen = sunsetJdUtc - sunriseJdUtc;
+  const dayLen = Math.max(polarState === 'polar-night' ? 1 / 24 : 0, sunsetJdUtc - sunriseJdUtc);
+  const effectiveSunsetJd = sunriseJdUtc + dayLen;
   const dow = weekdayIndex(localAd);
   const rahuSlot = [8, 2, 7, 5, 6, 4, 3][dow];
   const yamaSlot = [5, 4, 3, 2, 1, 7, 6][dow];
@@ -323,10 +325,10 @@ function computeLocalClockEvents(
   return {
     tzOffsetHours,
     sunriseJd: sunriseJdUtc,
-    sunsetJd: sunsetJdUtc,
+    sunsetJd: effectiveSunsetJd,
     nextSunriseJd,
-    sunriseStr: formatObserverTime(sunriseJdUtc, tzOffsetHours),
-    sunsetStr: formatObserverTime(sunsetJdUtc, tzOffsetHours),
+    sunriseStr: polarState === 'polar-day' ? '00:00*' : polarState === 'polar-night' ? '—' : formatObserverTime(sunriseJdUtc, tzOffsetHours),
+    sunsetStr: polarState === 'polar-day' ? '23:59*' : polarState === 'polar-night' ? '—' : formatObserverTime(effectiveSunsetJd, tzOffsetHours),
     abhijitStartJd,
     abhijitEndJd,
     rahuStartJd,
@@ -334,6 +336,7 @@ function computeLocalClockEvents(
     yamagandaStartJd,
     yamagandaEndJd,
     dow,
+    polarState,
   };
 }
 
@@ -377,6 +380,13 @@ export function resolveGlobalSaaitForCity(
     const sm = computeSunMoon(skJdUtc, profile);
     const lagnaRashi = RASHI_NAMES[Math.floor(norm360(lagnaTropDeg - sm.ayanamsaDeg) / 30) % 12];
     const facing = computeRitualFacing(ev.dow, festivalId);
+    const scoreReasons = [
+      `Exact Makara Sankranti ingress at ${peakLocal} (${city.tzLabel})`,
+      ev.polarState === 'normal'
+        ? 'Punya Kaal daytime स्नान/दान window aligned to local sunrise–sunset'
+        : `High-latitude ${ev.polarState === 'polar-day' ? 'polar day (24h sun)' : 'polar night (no sunrise)'}: using synthetic solar window for Punya Kaal`,
+      facing.note,
+    ];
     return {
       festivalId,
       festivalName: meta.name,
@@ -391,19 +401,21 @@ export function resolveGlobalSaaitForCity(
       utcOffsetHours: ev.tzOffsetHours,
       localSunrise: ev.sunriseStr,
       localSunset: ev.sunsetStr,
-      abhijitWindow: `${formatObserverTime(ev.abhijitStartJd, ev.tzOffsetHours)}–${formatObserverTime(ev.abhijitEndJd, ev.tzOffsetHours)}`,
-      rahuKaalWindow: `${formatObserverTime(ev.rahuStartJd, ev.tzOffsetHours)}–${formatObserverTime(ev.rahuEndJd, ev.tzOffsetHours)}`,
+      abhijitWindow:
+        ev.polarState === 'polar-night'
+          ? '—'
+          : `${formatObserverTime(ev.abhijitStartJd, ev.tzOffsetHours)}–${formatObserverTime(ev.abhijitEndJd, ev.tzOffsetHours)}`,
+      rahuKaalWindow:
+        ev.polarState === 'polar-night'
+          ? '—'
+          : `${formatObserverTime(ev.rahuStartJd, ev.tzOffsetHours)}–${formatObserverTime(ev.rahuEndJd, ev.tzOffsetHours)}`,
       peakTimeLocal: peakLocal,
       auspiciousWindowLocal: winStr,
       activeLagnaAtPeak: lagnaRashi.name,
       facingDirection: facing.receiver,
       giverDirection: facing.giver,
-      score: 96,
-      scoreReasons: [
-        `Exact Makara Sankranti ingress at ${peakLocal} (${city.tzLabel})`,
-        'Punya Kaal daytime स्नान/दान window aligned to local sunrise–sunset',
-        facing.note,
-      ],
+      score: ev.polarState === 'normal' ? 96 : 84,
+      scoreReasons,
       provenance: {
         value: `${formatDateStr(localAd)} ${peakLocal}`,
         status: bsYear >= 2084 ? 'projected' : 'computed',
@@ -504,14 +516,14 @@ export function resolveGlobalSaaitForCity(
         reasons.push('Inside Abhijit Muhurta');
       }
 
-      // Choghadiya check (approximate index from day/night fraction)
+      // Choghadiya check (safe index bounds for high-latitude / polar days)
       const isDay = jd >= ev.sunriseJd && jd <= ev.sunsetJd;
+      const safeDaySpan = Math.max(1 / 24, ev.sunsetJd - ev.sunriseJd);
+      const safeNightSpan = Math.max(1 / 24, ev.nextSunriseJd - ev.sunsetJd);
+      const clampIdx = (raw: number, max: number) => Math.max(0, Math.min(max, raw));
       const slotIdx = isDay
-        ? Math.min(7, Math.floor(((jd - ev.sunriseJd) / (ev.sunsetJd - ev.sunriseJd)) * 8))
-        : Math.min(
-            7,
-            Math.floor(((jd - ev.sunsetJd) / Math.max(0.1, ev.nextSunriseJd - ev.sunsetJd)) * 8)
-          ) + 8;
+        ? clampIdx(Math.floor(((jd - ev.sunriseJd) / safeDaySpan) * 8), 7)
+        : clampIdx(Math.floor(((jd - ev.sunsetJd) / safeNightSpan) * 8), 7) + 8;
       const chog = chogSlots[slotIdx];
       if (chog) {
         if (chog.quality === 'auspicious') {
@@ -524,11 +536,8 @@ export function resolveGlobalSaaitForCity(
 
       // Hora check
       const hIdx = isDay
-        ? Math.min(11, Math.floor(((jd - ev.sunriseJd) / (ev.sunsetJd - ev.sunriseJd)) * 12))
-        : Math.min(
-            11,
-            Math.floor(((jd - ev.sunsetJd) / Math.max(0.1, ev.nextSunriseJd - ev.sunsetJd)) * 12)
-          ) + 12;
+        ? clampIdx(Math.floor(((jd - ev.sunriseJd) / safeDaySpan) * 12), 11)
+        : clampIdx(Math.floor(((jd - ev.sunsetJd) / safeNightSpan) * 12), 11) + 12;
       const hora = horaSlots[hIdx];
       if (hora && BENEFIC_HORA.has(hora.ruler)) {
         pts += 8;
@@ -602,6 +611,9 @@ export function resolveGlobalSaaitForCity(
   }
 
   const reasons = bestGlobal?.reasons ?? ['Local Abhijit fallback window'];
+  if (finalEv.polarState !== 'normal') {
+    reasons.push(`High-latitude ${finalEv.polarState} solar-noon approximation used`);
+  }
   reasons.push(facing.note);
 
   return {

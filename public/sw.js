@@ -1,18 +1,29 @@
 const CACHE_NAME = 'nmiti-offline-v0.9.0';
-const FONT_CACHE_NAME = 'nmiti-fonts-v1';
 
 const CORE_ASSETS = [
-  '/',
-  '/index.html',
-  '/app.js',
-  '/index.js',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
-  '/apple-touch-icon.png',
+  './',
+  './index.html',
+  './app.js',
+  './index.js',
+  './modules/profile-diff.js',
+  './modules/verification-lab.js',
+  './modules/tithi-planner.js',
+  './modules/eclipse-map.js',
+  './modules/saait-card.js',
+  './modules/custom-days.js',
+  './modules/bhittepatro-print.js',
+  './manifest.webmanifest',
+  './icon.svg',
+  './pwa-192x192.png',
+  './pwa-512x512.png',
+  './pwa-maskable-512x512.png',
+  './apple-touch-icon.png',
 ];
+
+function resolveScopedUrl(relPath) {
+  const base = self.registration && self.registration.scope ? self.registration.scope : self.location.origin + '/';
+  return new URL(relPath, base).href;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -20,14 +31,15 @@ self.addEventListener('install', (event) => {
       .open(CACHE_NAME)
       .then((cache) =>
         Promise.allSettled(
-          CORE_ASSETS.map((asset) =>
-            fetch(asset, { cache: 'reload' }).then((res) => {
+          CORE_ASSETS.map((asset) => {
+            const url = resolveScopedUrl(asset);
+            return fetch(url, { cache: 'reload' }).then((res) => {
               if (res && res.ok) {
-                return cache.put(asset, res);
+                return cache.put(url, res);
               }
               return undefined;
-            })
-          )
+            });
+          })
         )
       )
       .then(() => self.skipWaiting())
@@ -35,7 +47,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  const keep = new Set([CACHE_NAME, FONT_CACHE_NAME]);
+  const keep = new Set([CACHE_NAME]);
   event.waitUntil(
     caches
       .keys()
@@ -49,28 +61,18 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Cache-first for Google Fonts so typography remains crisp offline
-  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
-    event.respondWith(
-      caches.open(FONT_CACHE_NAME).then((cache) =>
-        cache.match(req).then((cached) => {
-          if (cached) return cached;
-          return fetch(req)
-            .then((res) => {
-              if (res && (res.ok || res.type === 'opaque')) {
-                cache.put(req, res.clone());
-              }
-              return res;
-            })
-            .catch(() => new Response('', { status: 504, statusText: 'Offline' }));
-        })
-      )
-    );
+  // Never serve stale cached TypeScript/HMR modules during Vite dev server runs
+  if (
+    url.pathname.includes('/src/') ||
+    url.pathname.includes('/@vite/') ||
+    url.pathname.includes('/@fs/') ||
+    url.pathname.includes('/node_modules/') ||
+    url.pathname.endsWith('.ts')
+  ) {
     return;
   }
-
-  if (url.origin !== self.location.origin) return;
 
   const isNavigation =
     req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html');
@@ -87,7 +89,9 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() =>
-          caches.match(req).then((cached) => cached || caches.match('/index.html'))
+          caches
+            .match(req)
+            .then((cached) => cached || caches.match(resolveScopedUrl('./index.html')))
         )
     );
     return;

@@ -329,6 +329,41 @@ export function adToBs(ad: DateParts, profile: CalendarProfile = 'Surya-Nepal'):
   throw new RangeError(`AD date out of BS conversion bounds: ${ad.year}-${ad.month}-${ad.day}`);
 }
 
+function conversionProfileMeta(
+  profile: CalendarProfile,
+  direction: 'bs-to-ad' | 'ad-to-bs',
+  isFutureForecast: boolean
+): { rule: string; source: string; confidence: number } {
+  if (profile === 'Surya-Nepal') {
+    return {
+      rule:
+        direction === 'bs-to-ad'
+          ? 'Surya-Nepal-1.0: sankranti day (Makara post-sunset +1, Karka pre-sunrise -1)'
+          : 'Surya-Nepal-1.0: reverse lookup from sankranti boundaries',
+      source: 'nmiti-core Surya Siddhanta engine (pending official NPNS PDF verification, HYA-649)',
+      confidence: isFutureForecast ? 0.92 : 0.985,
+    };
+  }
+  if (profile === 'Ketaki-Nepal') {
+    return {
+      rule:
+        direction === 'bs-to-ad'
+          ? 'Ketaki-Nepal: TT-evaluated solar longitude with Ketaki ayanamsa & true node'
+          : 'Ketaki-Nepal: reverse lookup from Ketaki sankranti boundaries',
+      source: 'nmiti-core Ketaki-Nepal engine (Ketkar Citrapaksha transitional profile)',
+      confidence: isFutureForecast ? 0.91 : 0.955,
+    };
+  }
+  return {
+    rule:
+      direction === 'bs-to-ad'
+        ? 'Modern-Drik: TT-evaluated Meeus solar longitude with Lahiri ayanamsa'
+        : 'Modern-Drik: reverse lookup from Modern-Drik sankranti boundaries',
+    source: 'nmiti-core Modern-Drik comparison engine',
+    confidence: 0.95,
+  };
+}
+
 /**
  * Provenance-wrapped BS → AD conversion.
  */
@@ -338,19 +373,14 @@ export function bsToAdSourced(
 ): SourcedValue<DateParts> {
   const value = bsToAd(bs, profile);
   const isFutureForecast = bs.year >= 2084;
+  const meta = conversionProfileMeta(profile, 'bs-to-ad', isFutureForecast);
   return {
     value,
     status: isFutureForecast ? 'projected' : 'computed',
     profile,
-    rule:
-      profile === 'Surya-Nepal'
-        ? 'Surya-Nepal-1.0: sankranti day (Makara post-sunset +1, Karka pre-sunrise -1)'
-        : 'Modern-Drik: Meeus solar longitude with Lahiri ayanamsa',
-    source:
-      profile === 'Surya-Nepal'
-        ? 'nmiti-core Surya Siddhanta engine (pending official NPNS PDF verification, HYA-649)'
-        : 'nmiti-core Modern-Drik comparison engine',
-    confidence: profile === 'Surya-Nepal' ? (isFutureForecast ? 0.92 : 0.985) : 0.95,
+    rule: meta.rule,
+    source: meta.source,
+    confidence: meta.confidence,
   };
 }
 
@@ -363,19 +393,14 @@ export function adToBsSourced(
 ): SourcedValue<DateParts> {
   const value = adToBs(ad, profile);
   const isFutureForecast = value.year >= 2084;
+  const meta = conversionProfileMeta(profile, 'ad-to-bs', isFutureForecast);
   return {
     value,
     status: isFutureForecast ? 'projected' : 'computed',
     profile,
-    rule:
-      profile === 'Surya-Nepal'
-        ? 'Surya-Nepal-1.0: reverse lookup from sankranti boundaries'
-        : 'Modern-Drik: Meeus solar longitude with Lahiri ayanamsa',
-    source:
-      profile === 'Surya-Nepal'
-        ? 'nmiti-core Surya Siddhanta engine (pending official NPNS PDF verification, HYA-649)'
-        : 'nmiti-core Modern-Drik comparison engine',
-    confidence: profile === 'Surya-Nepal' ? (isFutureForecast ? 0.92 : 0.985) : 0.95,
+    rule: meta.rule,
+    source: meta.source,
+    confidence: meta.confidence,
   };
 }
 

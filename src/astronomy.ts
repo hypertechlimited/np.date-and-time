@@ -7,8 +7,11 @@
  *      matching R17 and OSN.NepaliCalendar research), Rahu/Ketu nodes,
  *      bhujantara & optional udayantara equation-of-time corrections, and
  *      deshantara meridian offset.
- *   2. Modern-Drik: Truncated Meeus solar + lunar principal series (22 terms)
- *      with Chitrapaksha/Lahiri ayanamsa and true node for comparison.
+ *   2. Modern-Drik: 40-term Meeus/ELP-2000/82 lunar series + planetary solar
+ *      terms evaluated on Terrestrial Time (TT = UTC + ΔT) with Chitrapaksha /
+ *      Lahiri ayanamsa and mean node.
+ *   3. Ketaki-Nepal: 40-term Meeus/ELP-2000/82 lunar series evaluated on TT with
+ *      Ketaki ayanamsa and true oscillating lunar node.
  *
  * Zero third-party runtime dependencies.
  *
@@ -180,6 +183,52 @@ export function addAdDays(ad: DateParts, days: number): DateParts {
 }
 
 /**
+ * NASA Espenak & Meeus polynomial approximation for ΔT = TT - UTC (seconds).
+ */
+export function estimateDeltaTSeconds(year: number): number {
+  if (year >= 2005 && year < 2050) {
+    const t = year - 2000;
+    return 62.92 + 0.32217 * t + 0.005589 * t * t;
+  }
+  if (year >= 2050 && year <= 2150) {
+    return -20 + 32 * ((year - 1820) / 100) ** 2 - 0.5628 * (2150 - year);
+  }
+  if (year >= 1986 && year < 2005) {
+    const t = year - 2000;
+    return (
+      63.86 +
+      0.3345 * t -
+      0.060374 * t * t +
+      0.0017275 * t ** 3 +
+      0.000651814 * t ** 4 +
+      0.00002373599 * t ** 5
+    );
+  }
+  if (year >= 1961 && year < 1986) {
+    const t = year - 1975;
+    return 45.45 + 1.067 * t - (t * t) / 260 - t ** 3 / 718;
+  }
+  if (year >= 1941 && year < 1961) {
+    const t = year - 1950;
+    return 29.07 + 0.407 * t - (t * t) / 233 + t ** 3 / 2547;
+  }
+  if (year >= 1900 && year < 1941) {
+    const t = year - 1900;
+    return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t ** 3 - 0.000197 * t ** 4;
+  }
+  const u = (year - 1820) / 100;
+  return -20 + 32 * u * u;
+}
+
+/**
+ * Convert a UTC Julian Day to Terrestrial Time (TT = UTC + ΔT).
+ */
+export function utcJdToTtJd(jdUtc: number): number {
+  const approxYear = 2000 + (jdUtc - 2451545.0) / 365.25;
+  return jdUtc + estimateDeltaTSeconds(approxYear) / 86400;
+}
+
+/**
  * Evaluate a Chebyshev polynomial series over normalized time t ∈ [-1, 1]
  * using Clenshaw's recurrence (zero-dependency evaluator for JPL DE440/DE441
  * coefficient blocks).
@@ -253,10 +302,11 @@ export function computeSunriseSunsetUtc(
   latDeg = KATHMANDU_LAT,
   lonDeg = KATHMANDU_LON,
   atm?: AtmosphericOptions
-): { sunriseJdUtc: number; sunsetJdUtc: number } {
+): { sunriseJdUtc: number; sunsetJdUtc: number; polarState: 'normal' | 'polar-day' | 'polar-night' } {
   const jd0 = gregorianToJd(ad.year, ad.month, ad.day, 0);
   const approxNoonJd = jd0 + (12 - lonDeg / 15) / 24;
   const zenithDeg = atm ? computeSunriseZenithDeg(atm) : 90.833;
+  let polarState: 'normal' | 'polar-day' | 'polar-night' = 'normal';
 
   const solveEvent = (isSunrise: boolean): number => {
     let jd = approxNoonJd + (isSunrise ? -0.25 : 0.25);
@@ -294,6 +344,10 @@ export function computeSunriseSunsetUtc(
       const latRad = latDeg * DEG_TO_RAD;
       const cosH =
         (Math.cos(zenithDeg * DEG_TO_RAD) - Math.sin(latRad) * sinDec) / (Math.cos(latRad) * cosDec);
+      if (i === 3) {
+        if (cosH < -1) polarState = 'polar-day';
+        else if (cosH > 1) polarState = 'polar-night';
+      }
       const clampedCosH = Math.max(-1, Math.min(1, cosH));
       const hDeg = Math.acos(clampedCosH) * RAD_TO_DEG;
 
@@ -307,6 +361,7 @@ export function computeSunriseSunsetUtc(
   return {
     sunriseJdUtc: solveEvent(true),
     sunsetJdUtc: solveEvent(false),
+    polarState,
   };
 }
 
@@ -414,31 +469,38 @@ export function computeSuryaNepal(jdUtc: number, options?: SuryaOptions): SunMoo
 }
 
 /**
- * Modern-Drik sidereal Sun, Moon, Rahu & Ketu longitudes using Meeus lunar series
- * (22 principal terms) with Chitrapaksha / Lahiri ayanamsa.
+ * Shared tropical Sun, Moon (40-term Meeus Ch. 47 / ELP-2000/82 + additive
+ * planetary terms), mean/true lunar node, and daily motions evaluated on
+ * Terrestrial Time (TT = UTC + ΔT).
  */
-export function computeModernDrik(jdUtc: number): SunMoonState {
-  const t = (jdUtc - 2451545.0) / 36525;
+function computeModernTropicalSunMoon(jdTt: number): {
+  tropSun: number;
+  tropMoon: number;
+  omegaMean: number;
+  trueOmega: number;
+  sunDailyMotion: number;
+  moonDailyMotion: number;
+} {
+  const t = (jdTt - 2451545.0) / 36525;
+  const t2 = t * t;
+  const t3 = t2 * t;
 
-  // Tropical Sun (Meeus Ch. 25 + Venus/Jupiter/Moon perturbation terms)
-  const l0 = norm360(280.4664567 + 36000.76982779 * t + 0.0003032028 * t * t);
-  const m = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t * t);
+  // Tropical Sun (Meeus Ch. 25 + Venus/Jupiter perturbation terms)
+  const l0 = norm360(280.4664567 + 36000.76982779 * t + 0.0003032028 * t2);
+  const m = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t2);
   const mRad = m * DEG_TO_RAD;
   const venus = norm360(181.979801 + 58517.815676 * t) * DEG_TO_RAD;
   const jup = norm360(34.351519 + 3034.9056606 * t) * DEG_TO_RAD;
   const cSun =
-    (1.914602 - 0.004817 * t - 0.000014 * t * t) * Math.sin(mRad) +
+    (1.914602 - 0.004817 * t - 0.000014 * t2) * Math.sin(mRad) +
     (0.019993 - 0.000101 * t) * Math.sin(2 * mRad) +
     0.000289 * Math.sin(3 * mRad) +
     0.00134 * Math.cos(venus - mRad) +
     0.00095 * Math.cos(jup - mRad);
-  const omega = norm360(125.04452 - 1934.136261 * t + 0.0020708 * t * t);
-  const omegaRad = omega * DEG_TO_RAD;
-  const tropSun = norm360(l0 + cSun - 0.00569 - 0.00478 * Math.sin(omegaRad));
+  const omegaMean = norm360(125.04452 - 1934.136261 * t + 0.0020708 * t2);
+  const tropSun = norm360(l0 + cSun - 0.00569 - 0.00478 * Math.sin(omegaMean * DEG_TO_RAD));
 
-  // Tropical Moon (Meeus Ch. 47 — 40-term ELP-2000/82 longitude series + additive terms)
-  const t2 = t * t;
-  const t3 = t2 * t;
+  // Tropical Moon (Meeus Ch. 47 — 40-term ELP-2000/82 longitude series + 3 additive terms)
   const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841);
   const d = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868) * DEG_TO_RAD;
   const ms = mRad;
@@ -494,23 +556,45 @@ export function computeModernDrik(jdUtc: number): SunMoonState {
     0.001962 * Math.sin(lp * DEG_TO_RAD - f) +
     0.000318 * Math.sin(a2);
 
-  const tropMoon = norm360(lp + sigmaL);
+  // True oscillating lunar node (Meeus Ch. 47)
+  const trueOmega = norm360(
+    omegaMean -
+      1.4979 * Math.sin(2 * (d - f)) -
+      0.15 * Math.sin(ms) -
+      0.1226 * Math.sin(2 * d) +
+      0.1176 * Math.sin(2 * f) -
+      0.0801 * Math.sin(2 * (mp - f))
+  );
 
-  // Chitrapaksha / Lahiri ayanamsa (23°51'11" at J2000.0, precession ~50.29"/yr)
-  const ayanamsa = 23.853056 + 1.396971 * t + 0.000308 * t * t;
-  const rahuSidereal = norm360(omega - ayanamsa);
+  return {
+    tropSun,
+    tropMoon: norm360(lp + sigmaL),
+    omegaMean,
+    trueOmega,
+    sunDailyMotion: 0.985647 * (1 + 0.0334 * Math.cos(ms)),
+    moonDailyMotion: 13.176397 * (1 + 0.11 * Math.cos(mp) + 0.022 * Math.cos(2 * d - mp)),
+  };
+}
 
-  const sunDailyMotion = 0.985647 * (1 + 0.0334 * Math.cos(mRad));
-  const moonDailyMotion = 13.176397 * (1 + 0.11 * Math.cos(mp));
+/**
+ * Modern-Drik sidereal Sun, Moon, Rahu & Ketu longitudes using the 40-term
+ * Meeus/ELP-2000/82 series on Terrestrial Time (TT = UTC + ΔT) with
+ * Chitrapaksha / Lahiri ayanamsa (single source of truth) and mean node.
+ */
+export function computeModernDrik(jdUtc: number): SunMoonState {
+  const jdTt = utcJdToTtJd(jdUtc);
+  const body = computeModernTropicalSunMoon(jdTt);
+  const ayanamsa = computeAyanamsaDeg(jdTt, 'lahiri');
+  const rahuSidereal = norm360(body.omegaMean - ayanamsa);
 
   return {
     jdUtc,
-    sunLongitude: norm360(tropSun - ayanamsa),
-    moonLongitude: norm360(tropMoon - ayanamsa),
+    sunLongitude: norm360(body.tropSun - ayanamsa),
+    moonLongitude: norm360(body.tropMoon - ayanamsa),
     rahuLongitude: rahuSidereal,
     ketuLongitude: norm360(rahuSidereal + 180),
-    sunDailyMotion,
-    moonDailyMotion,
+    sunDailyMotion: body.sunDailyMotion,
+    moonDailyMotion: body.moonDailyMotion,
     ayanamsaDeg: ayanamsa,
     profile: 'Modern-Drik',
   };
@@ -521,99 +605,23 @@ export function computeModernDrik(jdUtc: number): SunMoonState {
  * Bapuji Ketkar's Ketaki Grahaganit / Citrapaksha transitional standard
  * referenced in Nepal Panchanga Nirnayak Vikas Samiti BS 2083 discussions.
  *
- * Uses expanded 32-term lunar longitude series, nutation-free mean-of-date
- * aberration-corrected Sun, true oscillating lunar node, and Ketaki ayanamsa.
+ * Evaluated on Terrestrial Time (TT = UTC + ΔT) with 40-term ELP/Meeus lunar
+ * longitude series, true oscillating lunar node, and Ketaki ayanamsa.
  */
 export function computeKetakiNepal(jdUtc: number): SunMoonState {
-  const t = (jdUtc - 2451545.0) / 36525;
-  const t2 = t * t;
-  const t3 = t2 * t;
-
-  // Tropical Sun (high-precision VSOP87-truncated mean + equation of center + planetary terms)
-  const l0 = norm360(280.4664567 + 36000.76982779 * t + 0.0003032028 * t2);
-  const m = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t2) * DEG_TO_RAD;
-  const venus = norm360(181.979801 + 58517.815676 * t) * DEG_TO_RAD;
-  const jupiter = norm360(34.351519 + 3034.9056606 * t) * DEG_TO_RAD;
-  const cSun =
-    (1.914602 - 0.004817 * t - 0.000014 * t2) * Math.sin(m) +
-    (0.019993 - 0.000101 * t) * Math.sin(2 * m) +
-    0.000289 * Math.sin(3 * m) +
-    0.00134 * Math.cos(venus - m) +
-    0.00095 * Math.cos(jupiter - m);
-  const omegaMean = norm360(125.04452 - 1934.136261 * t + 0.0020708 * t2);
-  const tropSun = norm360(l0 + cSun - 0.00569 - 0.00478 * Math.sin(omegaMean * DEG_TO_RAD));
-
-  // Expanded 32-term ELP/Meeus Ch. 47 lunar longitude series (sub-arcminute)
-  const lp = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841);
-  const d = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t2 + t3 / 545868) * DEG_TO_RAD;
-  const mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699) * DEG_TO_RAD;
-  const f = norm360(93.272095 + 483202.0175233 * t - 0.0036539 * t2 - t3 / 3526000) * DEG_TO_RAD;
-  const eCorr = 1 - 0.002516 * t - 0.0000074 * t2;
-  const e2 = eCorr * eCorr;
-  const a1 = norm360(119.75 + 131.849 * t) * DEG_TO_RAD;
-  const a2 = norm360(53.09 + 479264.29 * t) * DEG_TO_RAD;
-
-  const sigmaL =
-    6.288774 * Math.sin(mp) +
-    1.274027 * Math.sin(2 * d - mp) +
-    0.658314 * Math.sin(2 * d) +
-    0.213618 * Math.sin(2 * mp) -
-    0.185116 * eCorr * Math.sin(m) -
-    0.114332 * Math.sin(2 * f) +
-    0.058793 * Math.sin(2 * d - 2 * mp) +
-    0.057066 * eCorr * Math.sin(2 * d - m - mp) +
-    0.053322 * Math.sin(2 * d + mp) +
-    0.045758 * eCorr * Math.sin(2 * d - m) -
-    0.040923 * eCorr * Math.sin(m - mp) -
-    0.03472 * Math.sin(d) -
-    0.030383 * eCorr * Math.sin(m + mp) +
-    0.015327 * Math.sin(2 * d - 2 * f) -
-    0.012528 * Math.sin(mp + 2 * f) +
-    0.01098 * Math.sin(mp - 2 * f) +
-    0.010675 * Math.sin(4 * d - mp) +
-    0.010034 * Math.sin(3 * mp) +
-    0.008548 * Math.sin(4 * d - 2 * mp) -
-    0.007888 * eCorr * Math.sin(2 * d + m - mp) -
-    0.006766 * eCorr * Math.sin(2 * d + m) -
-    0.005163 * Math.sin(d - mp) +
-    0.004987 * eCorr * Math.sin(d + m) +
-    0.004036 * eCorr * Math.sin(2 * d - m + mp) +
-    0.003994 * Math.sin(2 * d + 2 * mp) +
-    0.003861 * Math.sin(4 * d) +
-    0.003665 * Math.sin(2 * d - 3 * mp) -
-    0.002689 * eCorr * Math.sin(m - 2 * mp) -
-    0.002602 * Math.sin(2 * d - mp + 2 * f) +
-    0.00239 * eCorr * Math.sin(2 * d - m - 2 * mp) -
-    0.002348 * Math.sin(d + mp) +
-    0.002236 * e2 * Math.sin(2 * d - 2 * m) +
-    // Planetary & Venus/Earth additive terms (Meeus Ch. 47)
-    0.003958 * Math.sin(a1) +
-    0.001962 * Math.sin(lp * DEG_TO_RAD - f) +
-    0.000318 * Math.sin(a2);
-
-  // True oscillating lunar node (Meeus Ch. 47)
-  const trueOmega = norm360(
-    omegaMean -
-      1.4979 * Math.sin(2 * (d - f)) -
-      0.15 * Math.sin(m) -
-      0.1226 * Math.sin(2 * d) +
-      0.1176 * Math.sin(2 * f) -
-      0.0801 * Math.sin(2 * (mp - f))
-  );
-
-  const ayanamsa = computeAyanamsaDeg(jdUtc, 'ketaki');
-  const rahuSidereal = norm360(trueOmega - ayanamsa);
-  const sunDailyMotion = 0.985647 * (1 + 0.0334 * Math.cos(m));
-  const moonDailyMotion = 13.176397 * (1 + 0.11 * Math.cos(mp) + 0.022 * Math.cos(2 * d - mp));
+  const jdTt = utcJdToTtJd(jdUtc);
+  const body = computeModernTropicalSunMoon(jdTt);
+  const ayanamsa = computeAyanamsaDeg(jdTt, 'ketaki');
+  const rahuSidereal = norm360(body.trueOmega - ayanamsa);
 
   return {
     jdUtc,
-    sunLongitude: norm360(tropSun - ayanamsa),
-    moonLongitude: norm360(lp + sigmaL - ayanamsa),
+    sunLongitude: norm360(body.tropSun - ayanamsa),
+    moonLongitude: norm360(body.tropMoon - ayanamsa),
     rahuLongitude: rahuSidereal,
     ketuLongitude: norm360(rahuSidereal + 180),
-    sunDailyMotion,
-    moonDailyMotion,
+    sunDailyMotion: body.sunDailyMotion,
+    moonDailyMotion: body.moonDailyMotion,
     ayanamsaDeg: ayanamsa,
     profile: 'Ketaki-Nepal',
   };

@@ -13,12 +13,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="nMiti">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self';">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <style>
     :root {
       --bg: #0B0E17;
@@ -34,8 +32,8 @@
       --ok: #34D399;
       --warn: #FBBF24;
       --err: #F87171;
-      --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+      --font-sans: system-ui, -apple-system, 'Segoe UI', 'Noto Sans Devanagari', 'Kohinoor Devanagari', 'Nirmala UI', 'Mangal', sans-serif;
+      --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
       --radius: 10px;
       --ease: cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -287,7 +285,70 @@
     .swatch { display: inline-block; width: 12px; height: 4px; border-radius: 1px; }
     .swatch-civic { background: var(--err); }
     .swatch-fest { background: var(--warn); }
+    .swatch-custom { background: var(--ok); }
     .swatch-proj { border: 1px dashed var(--text-dim); height: 10px; width: 12px; background: transparent; }
+
+    /* Custom days tags & live progress animation */
+    .cal-cell.is-custom-day { box-shadow: inset 0 -2px 0 var(--ok); }
+    .cal-tag.custom {
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--ok);
+      border-radius: 3px;
+      padding: 1px 4px;
+    }
+    @media (max-width: 680px) {
+      .cal-tag.custom { background: var(--ok); padding: 0; }
+    }
+
+    @keyframes cellReveal {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .cal-cell:not(.empty), .limb-cell {
+      animation: cellReveal 180ms var(--ease) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cal-cell:not(.empty), .limb-cell { animation: none; }
+      .progress-fill { transition: none !important; }
+    }
+
+    .live-progress-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .progress-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 12px;
+      margin-bottom: 7px;
+    }
+    .progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--ok));
+      transition: width 420ms var(--ease);
+    }
+    @media (max-width: 680px) {
+      .live-progress-strip { grid-template-columns: 1fr; }
+    }
 
     .saved-chart-row {
       display: flex;
@@ -317,28 +378,155 @@
       .ws-grid-2, .ws-grid-3 { grid-template-columns: 1fr; }
     }
 
-    /* Authentic Printable Bhittepatro Wall Calendar & Printable Cina */
+    /* Screen-hidden ceremonial Cina print headers/footers */
+    .cina-print-header,
+    .cina-print-footer {
+      display: none;
+    }
+
+    /* Authentic Printable Bhittepatro Wall Calendar & Formatted Multi-Page Cina PDF */
+    @page cina-patrika {
+      size: A4 portrait;
+      margin: 12mm 12mm 14mm 12mm;
+    }
     @media print {
       @page { size: A4 landscape; margin: 10mm; }
       html, body {
         background: #FFFFFF !important;
         color: #111111 !important;
         font-size: 11px !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
       }
-      .topbar, .ribbon, .mobile-bottom-nav, .offline-banner, footer, .month-controls button, .month-controls select, .month-controls input, .section-head, .table-wrap, .backdrop, .drawer, .toast {
+      .topbar, .ribbon, .mobile-bottom-nav, .offline-banner, footer, .month-controls button, .month-controls select, .month-controls input, .section-head, .table-wrap, .backdrop, .drawer, .toast, .pwa-modal {
         display: none !important;
       }
       .shell { max-width: 100% !important; padding: 0 !important; }
       body:not(.printing-cina) #view-month { display: block !important; }
+
+      /* Cina Janma Patrika A4 Portrait PDF Layout */
+      body.printing-cina { page: cina-patrika; }
       body.printing-cina .view { display: none !important; }
       body.printing-cina #view-sky { display: block !important; }
       body.printing-cina #view-sky > :not(#ws-kundali):not(#cina-dossier-panel) { display: none !important; }
       body.printing-cina #ws-kundali > :nth-child(2),
       body.printing-cina #ws-kundali > :nth-child(3),
       body.printing-cina .cina-noprint { display: none !important; }
-      body.printing-cina #ws-kundali { grid-template-columns: 1fr !important; }
-      body.printing-cina #cina-dossier-panel { display: block !important; border: 1px solid #333 !important; background: #FFF !important; color: #111 !important; }
-      body.printing-cina .ws-panel { background: #FFF !important; border-color: #666 !important; color: #111 !important; }
+      body.printing-cina #ws-kundali {
+        display: block !important;
+        margin: 0 0 10px 0 !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
+      body.printing-cina #ws-kundali > :first-child {
+        border: 1px solid #B91C1C !important;
+        border-radius: 6px !important;
+        padding: 10px 14px !important;
+        background: #FFFDF8 !important;
+        color: #111 !important;
+        text-align: center !important;
+      }
+      body.printing-cina #kundali-svg {
+        max-width: 260px !important;
+        margin: 6px auto 0 !important;
+      }
+      body.printing-cina #kundali-svg rect,
+      body.printing-cina #kundali-svg line,
+      body.printing-cina #kundali-svg polygon {
+        stroke: #7C2D12 !important;
+      }
+      body.printing-cina #kundali-svg text {
+        fill: #111111 !important;
+      }
+      body.printing-cina .cina-print-header {
+        display: flex !important;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 12px;
+        border-bottom: 2px solid #991B1B;
+        padding-bottom: 8px;
+        margin-bottom: 12px;
+      }
+      body.printing-cina .cina-print-header h1 {
+        font-size: 20px !important;
+        line-height: 1.2 !important;
+        color: #7F1D1D !important;
+        margin: 0 !important;
+      }
+      body.printing-cina .cina-print-header .cina-ph-sub {
+        font-size: 11px !important;
+        color: #444 !important;
+        margin-top: 2px !important;
+      }
+      body.printing-cina #cina-dossier-panel {
+        display: block !important;
+        border: 1px solid #A8A29E !important;
+        border-radius: 6px !important;
+        padding: 14px !important;
+        background: #FFFFFF !important;
+        color: #111111 !important;
+        box-shadow: none !important;
+      }
+      body.printing-cina .cina-header,
+      body.printing-cina .briefing-banner,
+      body.printing-cina .nawaran-hero,
+      body.printing-cina .avakahada-grid,
+      body.printing-cina .ws-panel {
+        background: #FFFFFF !important;
+        border-color: #D6D3D1 !important;
+        color: #111111 !important;
+        box-shadow: none !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
+      body.printing-cina .nawaran-hero {
+        background: #FFFBEB !important;
+        border-color: #D97706 !important;
+        margin-bottom: 10px !important;
+      }
+      body.printing-cina .nawaran-syllable {
+        color: #991B1B !important;
+      }
+      body.printing-cina .ws-grid-2 {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 10px !important;
+      }
+      body.printing-cina .ws-grid-3 {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 10px !important;
+      }
+      body.printing-cina .cina-print-page-break {
+        break-before: page !important;
+        page-break-before: always !important;
+        padding-top: 4px !important;
+      }
+      body.printing-cina #cina-antardasha-list,
+      body.printing-cina #cina-bala-digest {
+        max-height: none !important;
+        overflow: visible !important;
+      }
+      body.printing-cina .cina-print-footer {
+        display: flex !important;
+        justify-content: space-between;
+        align-items: center;
+        border-top: 1px solid #D6D3D1;
+        margin-top: 14px;
+        padding-top: 6px;
+        font-size: 9.5px !important;
+        color: #57534E !important;
+      }
+      body.printing-cina .kv-key,
+      body.printing-cina .metric-label,
+      body.printing-cina .kicker {
+        color: #57534E !important;
+      }
+      body.printing-cina .kv-val {
+        color: #111111 !important;
+      }
+
+      /* Bhittepatro Month Print */
       .month-controls { justify-content: center !important; margin-bottom: 8px !important; }
       #month-summary { font-size: 16px !important; font-weight: 700 !important; color: #B91C1C !important; }
       .cal-grid { border: 1px solid #111 !important; background: #FFF !important; }
@@ -347,7 +535,156 @@
       .cal-bs { color: #111 !important; font-size: 18px !important; }
       .cal-sat .cal-bs, .cal-tag.civic { color: #B91C1C !important; }
       .cal-ad, .cal-tithi { color: #333 !important; }
+
+      /* Multi-Page A4 Landscape Bhittepatro PDF Sheets */
+      @page bhitte-patro {
+        size: A4 landscape;
+        margin: 8mm 9mm;
+      }
+      body.printing-bhittepatro { page: bhitte-patro; }
+      body.printing-bhittepatro .shell { display: none !important; }
+      body.printing-bhittepatro #bhitte-print-container { display: block !important; }
+      .bhitte-print-page {
+        break-after: page;
+        page-break-after: always;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        color: #111111;
+        background: #FFFFFF;
+      }
+      .bhitte-print-page:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+      .bhitte-print-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        border-bottom: 2px solid #991B1B;
+        padding-bottom: 5px;
+      }
+      .bhitte-ph-title {
+        font-size: 19px;
+        font-weight: 800;
+        color: #991B1B;
+        margin: 0;
+        line-height: 1.15;
+      }
+      .bhitte-ph-sub {
+        font-size: 10.5px;
+        color: #44403C;
+        margin-top: 2px;
+      }
+      .bhitte-ph-meta {
+        text-align: right;
+        font-size: 10.5px;
+        color: #292524;
+      }
+      .bhitte-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        border-top: 1.5px solid #44403C;
+        border-left: 1.5px solid #44403C;
+      }
+      .bhitte-dow {
+        padding: 4px 6px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        background: #F5EFE6;
+        color: #292524;
+        border-right: 1px solid #78716C;
+        border-bottom: 1.5px solid #44403C;
+      }
+      .bhitte-dow.sat {
+        background: #FEE2E2;
+        color: #991B1B;
+      }
+      .bhitte-cell {
+        min-height: 68px;
+        padding: 4px 6px;
+        border-right: 1px solid #A8A29E;
+        border-bottom: 1px solid #A8A29E;
+        background: #FFFFFF;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .bhitte-cell.empty { background: #FAF8F5; }
+      .bhitte-cell.auspicious { background: #FFFDF7; }
+      .bhitte-cell.civic { background: #FEF2F2; }
+      .bhitte-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+      }
+      .bhitte-bs {
+        font-size: 16px;
+        font-weight: 800;
+        color: #111111;
+        line-height: 1;
+      }
+      .bhitte-cell.sat .bhitte-bs,
+      .bhitte-cell.civic .bhitte-bs {
+        color: #B91C1C;
+      }
+      .bhitte-ad {
+        font-size: 9px;
+        color: #57534E;
+        font-variant-numeric: tabular-nums;
+      }
+      .bhitte-tithi {
+        font-size: 8.5px;
+        color: #44403C;
+        line-height: 1.2;
+        margin-top: 2px;
+      }
+      .bhitte-tag {
+        font-size: 8px;
+        font-weight: 700;
+        line-height: 1.15;
+        margin-top: 2px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .bhitte-tag.civic { color: #991B1B; }
+      .bhitte-tag.fest { color: #B45309; }
+      .bhitte-tag.ekadashi { color: #1D4ED8; }
+      .bhitte-tag.yoga { color: #047857; }
+      .bhitte-tag.custom { color: #0F766E; }
+      .bhitte-highlights {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        padding: 6px 8px;
+        border: 1px solid #D6D3D1;
+        border-radius: 4px;
+        background: #FFFBEB;
+      }
+      .bhitte-hi-title {
+        font-size: 9.5px;
+        font-weight: 700;
+        color: #991B1B;
+        margin-bottom: 2px;
+      }
+      .bhitte-hi-body {
+        font-size: 8.5px;
+        line-height: 1.3;
+        color: #292524;
+      }
+      .bhitte-print-footer {
+        display: flex;
+        justify-content: space-between;
+        font-size: 8.5px;
+        color: #57534E;
+        border-top: 1px solid #E7E5E4;
+        padding-top: 3px;
+      }
     }
+
+    .bhitte-print-container { display: none; }
 
     /* Workspace Calibration Ribbon (below header) */
     .ribbon {
@@ -582,6 +919,159 @@
       font-size: 11px;
       color: var(--text-dim);
       font-variant-numeric: tabular-nums;
+    }
+    .orbit-timelapse {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+      margin: 2px auto 4px;
+      align-items: center;
+    }
+    .orbit-tl-row {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+      padding: 2px 4px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+    }
+    .orbit-ctrl-btn.is-active {
+      color: var(--accent);
+      border-color: var(--border-strong);
+      background: var(--surface);
+    }
+    .orbit-speed-label {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      padding: 0 4px 0 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .orbit-date-badge {
+      display: none;
+      font-size: 11px;
+      color: var(--accent);
+      font-family: var(--font-mono);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 2px 8px;
+      max-width: 100%;
+      transition: opacity 200ms var(--ease);
+    }
+    .orbit-date-badge.is-visible {
+      display: inline-block;
+    }
+
+    /* GPS Locate Button */
+    .geo-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .geo-btn.is-locating svg {
+      animation: geoSpin 1s linear infinite;
+    }
+    @keyframes geoSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* Quick-Jump Command Palette */
+    .cmd-trigger-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      cursor: pointer;
+      transition: color 140ms var(--ease), border-color 140ms var(--ease), background 140ms var(--ease);
+    }
+    .cmd-trigger-btn:hover,
+    .cmd-trigger-btn:focus-visible {
+      color: var(--text);
+      border-color: var(--accent);
+      background: var(--surface);
+      outline: none;
+    }
+    .cmd-kbd {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 4px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--text-dim);
+    }
+    .cmd-palette-card {
+      width: min(560px, calc(100vw - 24px));
+      padding: 0;
+      overflow: hidden;
+    }
+    .cmd-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cmd-search-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      min-width: 0;
+    }
+    .cmd-results {
+      max-height: 340px;
+      overflow-y: auto;
+      padding: 6px;
+    }
+    .cmd-group-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      padding: 6px 10px 3px;
+    }
+    .cmd-item {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .cmd-item:hover,
+    .cmd-item.is-selected,
+    .cmd-item:focus-visible {
+      background: var(--surface-elev);
+      border-color: var(--border-strong);
+      color: var(--accent);
+      outline: none;
+    }
+    .cmd-item-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+      flex-shrink: 0;
     }
 
     /* Saait Chime Controls */
@@ -958,12 +1448,70 @@
       .horoscope-transits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
+    .orbit-stage {
+      --orbit-duration: 760ms;
+    }
+    .orbit-stage[data-orbit-speed="0.5"] { --orbit-duration: 1450ms; }
+    .orbit-stage[data-orbit-speed="1"] { --orbit-duration: 760ms; }
+    .orbit-stage[data-orbit-speed="2"] { --orbit-duration: 340ms; }
+    .orbit-stage[data-orbit-speed="4"] { --orbit-duration: 130ms; }
+
     .orbit-arm {
       transform-box: view-box;
       transform-origin: 130px 110px;
-      transition: transform 760ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform var(--orbit-duration, 760ms) cubic-bezier(0.22, 1, 0.36, 1);
       will-change: transform;
     }
+    #elongation-arc {
+      transition: opacity var(--orbit-duration, 760ms) ease, stroke-opacity 240ms ease, stroke 360ms var(--ease);
+    }
+    .orbit-ring-track {
+      transition: stroke 420ms var(--ease), stroke-opacity 420ms var(--ease), stroke-dasharray 420ms var(--ease);
+    }
+    .orbit-svg.is-historical #orbit-epoch-ring {
+      stroke: var(--warn);
+      stroke-opacity: 0.55;
+      stroke-dasharray: 5 3;
+    }
+    .orbit-svg.is-forecast #orbit-epoch-ring {
+      stroke: var(--ok);
+      stroke-opacity: 0.72;
+      stroke-dasharray: 2 3;
+    }
+    .orbit-svg.is-present #orbit-epoch-ring {
+      stroke: var(--border-strong);
+      stroke-opacity: 0.85;
+      stroke-dasharray: none;
+    }
+    .orbit-motion-trail {
+      fill: none;
+      stroke-linecap: round;
+      stroke-dasharray: 240;
+      stroke-dashoffset: 0;
+      transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 680ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .orbit-motion-trail.is-sweeping {
+      opacity: 0.85;
+      stroke-dashoffset: 0;
+    }
+    .orbit-epoch-bar {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin: 2px 0;
+    }
+    .orbit-epoch-tag {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      transition: color 240ms var(--ease);
+    }
+    .orbit-epoch-tag.is-historical { color: var(--warn); }
+    .orbit-epoch-tag.is-forecast { color: var(--ok); }
+    .orbit-epoch-tag.is-present { color: var(--accent); }
 
     .orbit-body-hit {
       cursor: pointer;
@@ -1062,7 +1610,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .orbit-arm, .orbit-dot-core, .orbit-tooltip { transition: none !important; }
+      .orbit-arm, .orbit-dot-core, .orbit-tooltip, .orbit-ring-track, .orbit-motion-trail { transition: none !important; }
       .orbit-halo { animation: none !important; }
     }
 
@@ -1774,9 +2322,165 @@
     }
 
     @media (pointer: coarse) {
+      button, select, input { min-height: 40px; }
+    }
+
+    /* Modular adaptive grids (desktop -> tablet -> mobile) */
+    .modular-stat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .modular-stat-card {
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+    .planner-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      align-items: end;
+    }
+    @media (max-width: 1024px) {
+      .modular-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .planner-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .modular-stat-grid { grid-template-columns: minmax(0, 1fr); }
+      .planner-grid { grid-template-columns: minmax(0, 1fr); }
+      .table-wrap { -webkit-overflow-scrolling: touch; }
+    }
+    @media (pointer: coarse) {
       .nav-btn, .seg-btn, .secondary-btn, .primary-btn { min-height: 40px; }
       .mini-btn { min-height: 32px; padding: 4px 10px; }
       .cal-cell { min-height: 62px; }
+    }
+
+    /* Monthly Auspicious & Festival Digest Strip */
+    .month-highlights-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 24px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .mh-col-head {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      margin-bottom: 8px;
+    }
+    .mh-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .mh-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 12px;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 140ms var(--ease), transform 140ms var(--ease);
+    }
+    .mh-item:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    .mh-item-date {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    @media (max-width: 960px) {
+      .month-highlights-panel { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    /* Total Lunar Eclipse Live Countdown Banner */
+    .eclipse-countdown-panel {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .eclipse-cd-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .eclipse-cd-digits {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(56px, 1fr));
+      gap: 8px;
+    }
+    .eclipse-cd-box {
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      text-align: center;
+    }
+    .eclipse-cd-num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--accent);
+      line-height: 1.1;
+    }
+    .eclipse-cd-unit {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+    .eclipse-cd-bar-track {
+      height: 6px;
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .eclipse-cd-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--err);
+      transition: width 500ms var(--ease);
+    }
+    .eclipse-cd-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 640px) {
+      .eclipse-cd-digits { width: 100%; }
+      .eclipse-cd-num { font-size: 18px; }
+      .bhitte-pdf-form-row { grid-template-columns: minmax(0, 1fr) !important; }
     }
   </style>
 </head>
@@ -1792,7 +2496,14 @@
         <button class="nav-btn" data-view="sky">Sky &amp; Jyotish</button>
         <button class="nav-btn" data-view="accuracy">Accuracy</button>
       </nav>
-      <button class="primary-btn" id="inspect-proof-btn">Inspect Proof</button>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button type="button" class="cmd-trigger-btn" id="cmd-open-btn" aria-label="Open quick jump and command palette">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <span id="cmd-open-label" data-i18n="cmdOpenBtn">Jump</span>
+          <span class="cmd-kbd">⌘K</span>
+        </button>
+        <button class="primary-btn" id="inspect-proof-btn">Inspect Proof</button>
+      </div>
     </div>
   </header>
 
@@ -1801,6 +2512,10 @@
       <div class="ribbon-meta">
         <input type="search" id="global-city-search" class="city-search-inline" placeholder="Search 220+ cities / districts…" aria-label="Filter global cities and Nepal districts">
         <select id="global-city-select" class="city-select-inline" aria-label="Select global observer city"></select>
+        <button type="button" class="mini-btn geo-btn" id="geo-locate-btn" title="Detect nearest observer city via GPS" aria-label="Detect nearest observer city using GPS">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          <span id="geo-locate-label" data-i18n="geoLocateBtn">GPS</span>
+        </button>
         <button type="button" class="mini-btn" id="open-custom-city-btn">+ Custom City</button>
         <span class="sep" aria-hidden="true">·</span>
         <span class="mono" id="ribbon-coords">27.72°N, 85.32°E</span>
@@ -1864,26 +2579,28 @@
         <div class="panel orbit-panel">
           <div class="kicker" id="orbit-panel-kicker" style="margin-bottom:4px;">Sidereal Sun &amp; Moon at sunrise</div>
           <div class="orbit-stage" id="orbit-stage" tabindex="0" aria-label="Zoomable and pannable sidereal ecliptic stage">
-            <svg class="orbit-svg" viewBox="0 0 260 220" id="orbit-svg" role="img" aria-label="Interactive sidereal ecliptic positions of Sun, Moon, Rahu, and Ketu">
+            <svg class="orbit-svg is-present" viewBox="0 0 260 220" id="orbit-svg" role="img" aria-label="Interactive sidereal ecliptic positions of Sun, Moon, Rahu, and Ketu">
               <g id="orbit-camera">
-                <circle cx="130" cy="110" r="82" fill="none" stroke="var(--border-strong)" stroke-width="1"/>
-                <circle cx="130" cy="110" r="56" fill="none" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 4"/>
-                <circle cx="130" cy="110" r="34" fill="none" stroke="var(--border)" stroke-width="0.9" stroke-dasharray="2 4"/>
-                <path id="elongation-arc" fill="none" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.45" stroke-linecap="round"/>
+                <circle id="orbit-epoch-ring" class="orbit-ring-track" cx="130" cy="110" r="82" fill="none" stroke="var(--border-strong)" stroke-width="1.2"/>
+                <circle class="orbit-ring-track" cx="130" cy="110" r="56" fill="none" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 4"/>
+                <circle class="orbit-ring-track" cx="130" cy="110" r="34" fill="none" stroke="var(--border)" stroke-width="0.9" stroke-dasharray="2 4"/>
+                <path id="sun-motion-trail" class="orbit-motion-trail" stroke="var(--accent)" stroke-width="3" stroke-opacity="0.38" opacity="0"/>
+                <path id="moon-motion-trail" class="orbit-motion-trail" stroke="var(--text-muted)" stroke-width="2.2" stroke-opacity="0.36" opacity="0"/>
+                <path id="elongation-arc" fill="none" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.52" stroke-linecap="round"/>
                 <g id="zodiac-ticks"></g>
 
                 <g id="rahu-arm" class="orbit-arm">
                   <g id="rahu-hit" class="orbit-body-hit" tabindex="0" role="button" aria-label="Inspect Rahu lunar node">
                     <circle cx="130" cy="76" r="11" fill="transparent"/>
                     <circle class="orbit-dot-core" cx="130" cy="76" r="3.4" fill="var(--text-muted)" stroke="var(--bg)" stroke-width="1"/>
-                    <text x="130" y="69" text-anchor="middle" fill="var(--text-dim)" font-size="8" font-family="IBM Plex Mono, monospace">☊</text>
+                    <text x="130" y="69" text-anchor="middle" fill="var(--text-dim)" font-size="8" font-family="var(--font-mono)">☊</text>
                   </g>
                 </g>
                 <g id="ketu-arm" class="orbit-arm">
                   <g id="ketu-hit" class="orbit-body-hit" tabindex="0" role="button" aria-label="Inspect Ketu lunar node">
                     <circle cx="130" cy="76" r="11" fill="transparent"/>
                     <circle class="orbit-dot-core" cx="130" cy="76" r="3.4" fill="var(--text-dim)" stroke="var(--bg)" stroke-width="1"/>
-                    <text x="130" y="69" text-anchor="middle" fill="var(--text-dim)" font-size="8" font-family="IBM Plex Mono, monospace">☋</text>
+                    <text x="130" y="69" text-anchor="middle" fill="var(--text-dim)" font-size="8" font-family="var(--font-mono)">☋</text>
                   </g>
                 </g>
 
@@ -1907,17 +2624,42 @@
                 <g id="earth-hit" class="orbit-body-hit" tabindex="0" role="button" aria-label="Inspect Kathmandu observer">
                   <circle cx="130" cy="110" r="15" fill="transparent"/>
                   <circle class="orbit-dot-core" cx="130" cy="110" r="4.5" fill="var(--text-dim)"/>
-                  <text id="orbit-center-label" x="130" y="129" text-anchor="middle" fill="var(--text-dim)" font-size="9.5" font-family="IBM Plex Mono, monospace">KTM</text>
+                  <text id="orbit-center-label" x="130" y="129" text-anchor="middle" fill="var(--text-dim)" font-size="9.5" font-family="var(--font-mono)">KTM</text>
                 </g>
               </g>
             </svg>
             <div class="orbit-tooltip" id="orbit-tooltip" role="tooltip" aria-hidden="true"></div>
+          </div>
+          <div class="orbit-epoch-bar">
+            <span class="orbit-epoch-tag is-present" id="orbit-epoch-tag">LIVE EPOCH · COMPUTED</span>
           </div>
           <div class="orbit-controls" role="group" aria-label="Orbit stage zoom and reset controls">
             <button type="button" class="orbit-ctrl-btn" id="orbit-zoom-out" aria-label="Zoom out orbit">−</button>
             <span class="orbit-zoom-readout mono" id="orbit-zoom-readout" aria-live="polite">1.0×</span>
             <button type="button" class="orbit-ctrl-btn" id="orbit-zoom-in" aria-label="Zoom in orbit">+</button>
             <button type="button" class="orbit-ctrl-btn" id="orbit-zoom-reset" aria-label="Reset orbit zoom and pan">Reset</button>
+          </div>
+          <div class="orbit-timelapse" role="group" aria-label="Orbit date animation and speed controls">
+            <div class="orbit-tl-row">
+              <button type="button" class="orbit-ctrl-btn" id="orbit-prev-day" aria-label="Previous day on orbit">‹</button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-play-btn" aria-pressed="false" aria-label="Play or pause orbit date animation">▶ <span id="orbit-play-label" data-i18n="orbitPlay">Play</span></button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-next-day" aria-label="Next day on orbit">›</button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-today-btn" data-i18n="orbitToday">Today</button>
+            </div>
+            <div class="orbit-tl-row" aria-label="Historical and forecast epoch jumps">
+              <button type="button" class="orbit-ctrl-btn" id="orbit-hist-year" title="Jump 1 year back (historical)">−1Y Hist</button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-hist-2058" title="Inspect BS 2058 historical epoch">2058 BS</button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-fore-year" title="Jump 1 year forward">+1Y</button>
+              <button type="button" class="orbit-ctrl-btn" id="orbit-fore-2085" title="Jump to BS 2085 forecast epoch">2085+ Fcst</button>
+            </div>
+            <div class="orbit-tl-row" aria-label="Animation speed">
+              <span class="orbit-speed-label" data-i18n="orbitSpeedLabel">Speed</span>
+              <button type="button" class="orbit-ctrl-btn" data-orbit-speed="0.5">0.5×</button>
+              <button type="button" class="orbit-ctrl-btn is-active" data-orbit-speed="1">1×</button>
+              <button type="button" class="orbit-ctrl-btn" data-orbit-speed="2">2×</button>
+              <button type="button" class="orbit-ctrl-btn" data-orbit-speed="4">4×</button>
+            </div>
+            <div class="orbit-date-badge" id="orbit-date-badge" aria-live="polite"></div>
           </div>
           <div class="orbit-hint" id="orbit-hint-text">Drag to pan · Scroll or +/- to zoom · Tap bodies</div>
           <div class="orbit-caption mono">
@@ -1933,6 +2675,7 @@
         <span id="five-limbs-sub">Calculated at local sunrise</span>
       </div>
       <div class="limbs-grid" id="today-limbs"></div>
+      <div class="live-progress-strip" id="today-progress-gauge" aria-live="polite"></div>
 
       <!-- Daily / Weekly / Monthly Personalized Horoscope & Interactive Transit Timeline -->
       <section class="horoscope-panel tone-balanced" id="today-horoscope-panel" aria-labelledby="horoscope-heading">
@@ -2026,33 +2769,37 @@
           <input class="field-input mono" type="number" id="year-input" min="1901" max="2199" style="width:92px;" aria-label="BS Year">
           <button class="secondary-btn" id="next-month-btn" aria-label="Next month">Next</button>
         </div>
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <div class="kicker" style="margin:0;" id="month-summary"></div>
-          <button class="secondary-btn" id="print-patro-btn">Print Bhittepatro</button>
+          <button class="secondary-btn" id="export-month-csv-btn">Export Month CSV</button>
+          <button class="secondary-btn" id="print-patro-btn">Print Month</button>
+          <button class="primary-btn" id="export-patro-pdf-btn">Multi-Page PDF</button>
         </div>
       </div>
       <div class="legend-bar" aria-label="Date provenance legend">
-        <span class="legend-item"><span class="swatch swatch-civic"></span>Rajpatra public holiday (secondary ref)</span>
-        <span class="legend-item"><span class="swatch swatch-fest"></span>Computed lunar festival (pending review)</span>
-        <span class="legend-item"><span class="swatch swatch-proj"></span>Projected year (BS 2084+)</span>
+        <span class="legend-item"><span class="swatch swatch-civic"></span><span data-i18n="legendCivic">Rajpatra public holiday</span></span>
+        <span class="legend-item"><span class="swatch swatch-fest"></span><span data-i18n="legendFest">Computed lunar festival</span></span>
+        <span class="legend-item"><span class="swatch swatch-custom"></span><span>Custom day / personal</span></span>
+        <span class="legend-item"><span class="swatch swatch-proj"></span><span data-i18n="legendProj">Projected year (BS 2084+)</span></span>
       </div>
 
       <div class="cal-grid" id="cal-grid"></div>
+      <div class="month-highlights-panel" id="month-highlights-panel" aria-label="Monthly auspicious yogas and festivals"></div>
 
       <div class="section-head">
-        <h2>Sankranti boundaries for BS <span id="sankranti-year">--</span></h2>
-        <span>Kathmandu NPT crossing and boundary rules applied</span>
+        <h2><span data-i18n="sankrantiHeading">Sankranti boundaries for BS</span> <span id="sankranti-year">--</span></h2>
+        <span data-i18n="sankrantiSub">Kathmandu NPT crossing and boundary rules applied</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Month</th>
-              <th>Sidereal longitude</th>
-              <th>Sankranti (NPT)</th>
-              <th>Start date (AD)</th>
-              <th>Length</th>
-              <th>Rule applied</th>
+              <th data-i18n="thMonth">Month</th>
+              <th data-i18n="thLongitude">Sidereal longitude</th>
+              <th data-i18n="thSankranti">Sankranti (NPT)</th>
+              <th data-i18n="thStartAd">Start date (AD)</th>
+              <th data-i18n="thLength">Length</th>
+              <th data-i18n="thRule">Rule applied</th>
             </tr>
           </thead>
           <tbody id="sankranti-tbody"></tbody>
@@ -2065,20 +2812,20 @@
       <div class="convert-layout">
         <div class="panel">
           <div class="segmented" role="group" aria-label="Conversion direction">
-            <button class="seg-btn active" data-dir="bs-to-ad">BS → AD</button>
-            <button class="seg-btn" data-dir="ad-to-bs">AD → BS</button>
+            <button class="seg-btn active" data-dir="bs-to-ad" data-i18n="dirBsToAd">BS → AD</button>
+            <button class="seg-btn" data-dir="ad-to-bs" data-i18n="dirAdToBs">AD → BS</button>
           </div>
           <div class="form-row">
             <div class="field-group">
-              <label for="conv-year">Year</label>
+              <label for="conv-year" data-i18n="labelYear">Year</label>
               <input class="field-input mono" type="number" id="conv-year" value="2083">
             </div>
             <div class="field-group">
-              <label for="conv-month">Month</label>
+              <label for="conv-month" data-i18n="labelMonth">Month</label>
               <select class="field-select" id="conv-month"></select>
             </div>
             <div class="field-group">
-              <label for="conv-day">Day</label>
+              <label for="conv-day" data-i18n="labelDay">Day</label>
               <input class="field-input mono" type="number" id="conv-day" min="1" max="32" value="1">
             </div>
           </div>
@@ -2107,7 +2854,7 @@
     <section id="view-festivals" class="view" aria-label="Festivals">
       <div class="month-controls">
         <div class="month-nav" style="flex-wrap:wrap;">
-          <label for="fest-year-select" style="font-size:13px;color:var(--text-muted);">BS Year</label>
+          <label for="fest-year-select" style="font-size:13px;color:var(--text-muted);" data-i18n="labelBsYear">BS Year</label>
           <select class="field-select mono" id="fest-year-select">
             <option value="2082">2082</option>
             <option value="2083" selected>2083</option>
@@ -2115,30 +2862,30 @@
             <option value="2085">2085 (Forecast)</option>
           </select>
           <div class="segmented" role="group" aria-label="Festival list mode">
-            <button class="seg-btn active" data-fest-mode="major">Major</button>
-            <button class="seg-btn" data-fest-mode="saait">Global Saait &amp; Map</button>
-            <button class="seg-btn" data-fest-mode="ekadashi">Ekadashi</button>
-            <button class="seg-btn" data-fest-mode="pitru">Pitru Paksha</button>
-            <button class="seg-btn" data-fest-mode="rajpatra">Rajpatra</button>
-            <button class="seg-btn" data-fest-mode="lhosar">Lhosar</button>
-            <button class="seg-btn" data-fest-mode="newari">Newari</button>
+            <button class="seg-btn active" data-fest-mode="major" data-i18n="festMajor">Major</button>
+            <button class="seg-btn" data-fest-mode="saait" data-i18n="festSaait">Global Saait &amp; Map</button>
+            <button class="seg-btn" data-fest-mode="ekadashi" data-i18n="festEkadashi">Ekadashi</button>
+            <button class="seg-btn" data-fest-mode="pitru" data-i18n="festPitru">Pitru Paksha</button>
+            <button class="seg-btn" data-fest-mode="rajpatra" data-i18n="festRajpatra">Rajpatra</button>
+            <button class="seg-btn" data-fest-mode="lhosar" data-i18n="festLhosar">Lhosar</button>
+            <button class="seg-btn" data-fest-mode="newari" data-i18n="festNewari">Newari</button>
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <span style="font-size:12px;color:var(--text-muted);">Civic Rajpatra kept separate from computed tithis</span>
+          <span style="font-size:12px;color:var(--text-muted);" data-i18n="festCivicNote">Civic Rajpatra kept separate from computed tithis</span>
           <button class="secondary-btn" id="download-ics-btn">Festivals .ics</button>
           <button class="secondary-btn" id="download-global-saait-ics-btn">Global Saait .ics</button>
-          <button class="secondary-btn" id="download-ekadashi-ics-btn">Ekadashi .ics</button>
-          <button class="secondary-btn" id="download-rajpatra-ics-btn">Rajpatra .ics</button>
+          <button class="secondary-btn" id="download-ekadashi-ics-btn" data-i18n="downloadEkadashiIcs">Ekadashi .ics</button>
+          <button class="secondary-btn" id="download-rajpatra-ics-btn" data-i18n="downloadRajpatraIcs">Rajpatra .ics</button>
         </div>
       </div>
 
       <div id="saait-workspace" style="display:none;">
         <div class="month-controls" style="margin-bottom:14px;">
           <div class="month-nav" style="flex-wrap:wrap;">
-            <label for="saait-festival-select" style="font-size:13px;color:var(--text-muted);">Festival Saait</label>
+            <label for="saait-festival-select" style="font-size:13px;color:var(--text-muted);" data-i18n="labelFestivalSaait">Festival Saait</label>
             <select class="field-select" id="saait-festival-select" aria-label="Select festival Saait"></select>
-            <label for="saait-region-select" style="font-size:13px;color:var(--text-muted);">Region</label>
+            <label for="saait-region-select" style="font-size:13px;color:var(--text-muted);" data-i18n="labelRegion">Region</label>
             <select class="field-select" id="saait-region-select" aria-label="Filter region">
               <option value="All">All Global Cities &amp; Districts (220+)</option>
               <option value="Nepal">Nepal (All 77 Districts)</option>
@@ -2151,31 +2898,31 @@
               <option value="Americas">Americas</option>
             </select>
           </div>
-          <span class="mono" style="font-size:12px;color:var(--text-muted);" id="saait-rule-line">Local Sunrise + Abhijit + Rahu Kaal Exclusion</span>
+          <span class="mono" style="font-size:12px;color:var(--text-muted);" id="saait-rule-line" data-i18n="saaitRuleLine">Local Sunrise + Abhijit + Rahu Kaal Exclusion</span>
         </div>
 
         <div class="saait-hero-grid">
           <div class="ws-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
               <h3 style="margin:0;" id="saait-map-heading">Owned Offline Global Saait Map (Click Any City)</h3>
-              <span class="mono" style="font-size:11px;color:var(--text-dim);">Self-contained vector map · Zero external tiles</span>
+              <span class="mono" style="font-size:11px;color:var(--text-dim);" data-i18n="saaitMapSub">Self-contained vector map · Zero external tiles</span>
             </div>
             <div class="world-map-wrap">
               <svg id="world-saait-map-svg" viewBox="0 0 720 360" style="width:100%;height:auto;display:block;" role="img" aria-label="Interactive offline world map of Global Saait cities"></svg>
             </div>
             <div class="legend-bar" style="margin:10px 0 0;font-size:11px;">
-              <span class="legend-item"><span class="swatch" style="background:var(--accent);height:8px;width:8px;border-radius:50%;"></span>Same local date as Nepal</span>
-              <span class="legend-item"><span class="swatch" style="background:var(--ok);height:8px;width:8px;border-radius:50%;"></span>1 day earlier (-1d, Europe/Americas)</span>
-              <span class="legend-item"><span class="swatch" style="background:var(--warn);height:8px;width:8px;border-radius:50%;"></span>1 day later (+1d)</span>
+              <span class="legend-item"><span class="swatch" style="background:var(--accent);height:8px;width:8px;border-radius:50%;"></span><span data-i18n="saaitLegendSame">Same local date as Nepal</span></span>
+              <span class="legend-item"><span class="swatch" style="background:var(--ok);height:8px;width:8px;border-radius:50%;"></span><span data-i18n="saaitLegendMinus">1 day earlier (-1d, Europe/Americas)</span></span>
+              <span class="legend-item"><span class="swatch" style="background:var(--warn);height:8px;width:8px;border-radius:50%;"></span><span data-i18n="saaitLegendPlus">1 day later (+1d)</span></span>
             </div>
           </div>
 
           <div class="ws-panel" id="saait-city-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-              <h3 style="margin:0;" id="saait-card-title">City Saait Spotlight</h3>
+              <h3 style="margin:0;" id="saait-card-title" data-i18n="saaitSpotlightTitle">City Saait Spotlight</h3>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="mini-btn" id="save-saait-card-btn">Save Saait Card PNG</button>
-                <button type="button" class="mini-btn" id="spotlight-saait-ics-btn">City .ics</button>
+                <button type="button" class="mini-btn" id="spotlight-saait-ics-btn" data-i18n="spotlightCityIcs">City .ics</button>
               </div>
             </div>
             <div class="saait-peak-box">
@@ -2243,17 +2990,20 @@
           <tbody id="fest-tbody"></tbody>
         </table>
       </div>
+
+      <div class="panel" id="tithi-planner-panel" style="margin-top:20px;"></div>
+      <div class="panel" id="custom-days-panel" style="margin-top:20px;"></div>
     </section>
 
     <!-- SKY & JYOTISH RESEARCHER WORKSPACE -->
     <section id="view-sky" class="view" aria-label="Sky and Jyotish">
       <div class="month-controls">
         <div class="month-nav" style="flex-wrap:wrap;">
-          <label for="sky-observer-select" style="font-size:13px;color:var(--text-muted);">Observer</label>
+          <label for="sky-observer-select" style="font-size:13px;color:var(--text-muted);" data-i18n="labelObserver">Observer</label>
           <select class="field-select" id="sky-observer-select" aria-label="Observer location"></select>
-          <label for="sky-date-input" style="font-size:13px;color:var(--text-muted);">AD Date</label>
+          <label for="sky-date-input" style="font-size:13px;color:var(--text-muted);" data-i18n="labelAdDate">AD Date</label>
           <input class="field-input mono" type="date" id="sky-date-input" aria-label="AD Date">
-          <label for="eclipse-year-input" style="font-size:13px;color:var(--text-muted);">Eclipse Yr</label>
+          <label for="eclipse-year-input" style="font-size:13px;color:var(--text-muted);" data-i18n="labelEclipseYr">Eclipse Yr</label>
           <input class="field-input mono" type="number" id="eclipse-year-input" min="1900" max="2150" value="2026" style="width:86px;">
           <div class="segmented" role="group" aria-label="Sky workspace focus filter">
             <button class="seg-btn active" data-sky-focus="all">All Panels</button>
@@ -2266,20 +3016,20 @@
       </div>
 
       <nav class="ws-jumpbar" aria-label="Workspace panels">
-        <a href="#ws-overview">Overview</a>
-        <a href="#ws-ephemeris">Grahas</a>
-        <a href="#ws-kundali">Kundali &amp; Library</a>
-        <a href="#cina-dossier-panel">Cina Dossier</a>
-        <a href="#ws-eclipse">Nepal Eclipse Map</a>
-        <a href="#ws-muhurta">Slots &amp; Dasha</a>
-        <a href="#ws-deep">Ashtakavarga &amp; Shadbala</a>
-        <a href="#ws-match">Muhurat &amp; Gun Milan</a>
+        <a href="#ws-overview" data-i18n="jumpOverview">Overview</a>
+        <a href="#ws-ephemeris" data-i18n="jumpGrahas">Grahas</a>
+        <a href="#ws-kundali" data-i18n="jumpKundali">Kundali &amp; Library</a>
+        <a href="#cina-dossier-panel" data-i18n="jumpCina">Cina Dossier</a>
+        <a href="#ws-eclipse" data-i18n="jumpEclipse">Nepal Eclipse Map</a>
+        <a href="#ws-muhurta" data-i18n="jumpMuhurta">Slots &amp; Dasha</a>
+        <a href="#ws-deep" data-i18n="jumpDeep">Ashtakavarga &amp; Shadbala</a>
+        <a href="#ws-match" data-i18n="jumpMatch">Muhurat &amp; Gun Milan</a>
       </nav>
 
       <!-- Row 1: 3-column researcher summary -->
       <div class="ws-grid-3" id="ws-overview">
         <div class="ws-panel">
-          <h3>Lagna &amp; Midheaven</h3>
+          <h3 data-i18n="panelLagna">Lagna &amp; Midheaven</h3>
           <div class="sun-row" style="padding-top:4px;border-top:none;gap:10px;">
             <div>
               <div class="metric-label">Lagna</div>
@@ -2299,18 +3049,18 @@
           </div>
         </div>
         <div class="ws-panel">
-          <h3>Surya vs Atmospheric Sunrise</h3>
+          <h3 data-i18n="panelSunriseCmp">Surya vs Atmospheric Sunrise</h3>
           <div class="kv-list" id="sky-sunrise-cmp" style="margin-top:0;border-top:none;"></div>
         </div>
         <div class="ws-panel">
-          <h3>3-Way Profile Diff &amp; Hijri</h3>
+          <h3 data-i18n="panelThreeWay">3-Way Profile Diff &amp; Hijri</h3>
           <div class="kv-list" id="three-way-diff-kv" style="margin-top:0;border-top:none;"></div>
         </div>
       </div>
 
       <!-- Row 2: Full Navagraha Table -->
       <div class="ws-panel" id="ws-ephemeris" style="margin-bottom:14px;">
-        <h3>Navagraha Ephemeris (9 bodies · Surya Manda/Sighra vs Ketaki vs JPL Keplerian)</h3>
+        <h3 data-i18n="panelNavagraha">Navagraha Ephemeris (9 bodies · Surya vs Ketaki vs Drik)</h3>
         <div class="table-wrap" style="margin-bottom:0;border:none;">
           <table>
             <thead>
@@ -2432,6 +3182,13 @@
 
       <!-- Complete Nepali Cina / Janma Patrika Dossier -->
       <div class="cina-dossier" id="cina-dossier-panel">
+        <div class="cina-print-header" aria-hidden="true">
+          <div>
+            <h1>नेपाली जन्म पत्रिका · Janma Patrika</h1>
+            <div class="cina-ph-sub" id="cina-print-subtitle">nMiti Offline Jyotish Dossier</div>
+          </div>
+          <div class="mono" style="text-align:right;font-size:10.5px;color:#444;" id="cina-print-stamp">--</div>
+        </div>
         <div class="cina-header">
           <div>
             <div class="kicker" style="margin:0;" id="cina-kicker-label">Nepali Janma Patrika · चिना</div>
@@ -2465,7 +3222,7 @@
           </div>
         </div>
 
-        <div class="ws-grid-3" style="margin-bottom:10px;">
+        <div class="ws-grid-3 cina-print-page-break" style="margin-bottom:10px;">
           <div class="ws-panel" style="padding:12px;">
             <h3 id="cina-dosha-heading">Classical Dosha &amp; Yoga Screening</h3>
             <div class="kv-list" id="cina-dosha-kv" style="margin-top:0;border-top:none;"></div>
@@ -2481,12 +3238,59 @@
         </div>
 
         <div style="font-size:12px;color:var(--text-dim);" id="cina-boundary-note"></div>
+        <div class="cina-print-footer" aria-hidden="true">
+          <span data-i18n="cinaPrintFooter">nMiti · Offline-computed Janma Patrika (local ephemeris)</span>
+          <span class="mono" id="cina-print-generated">--</span>
+        </div>
       </div>
 
       <!-- Row 4: Eclipse Table + Live Nepal Eclipse Path Map SVG -->
+      <section class="eclipse-countdown-panel" id="eclipse-countdown-panel" aria-label="Upcoming Total Lunar Eclipse Countdown in Nepal">
+        <div class="eclipse-cd-top">
+          <div>
+            <div class="kicker" id="eclipse-cd-kicker" style="margin-bottom:2px;">Upcoming Total Lunar Eclipse (Visible in Nepal)</div>
+            <h3 style="margin:0;font-size:17px;" id="eclipse-cd-title">Scanning upcoming Khagras Chandra Grahan…</h3>
+            <div class="mono" style="font-size:12px;color:var(--text-muted);margin-top:4px;" id="eclipse-cd-meta">--</div>
+          </div>
+          <div class="eclipse-cd-digits" aria-live="off">
+            <div class="eclipse-cd-box"><div class="eclipse-cd-num" id="ec-days">--</div><div class="eclipse-cd-unit">Days</div></div>
+            <div class="eclipse-cd-box"><div class="eclipse-cd-num" id="ec-hours">--</div><div class="eclipse-cd-unit">Hrs</div></div>
+            <div class="eclipse-cd-box"><div class="eclipse-cd-num" id="ec-mins">--</div><div class="eclipse-cd-unit">Min</div></div>
+            <div class="eclipse-cd-box"><div class="eclipse-cd-num" id="ec-secs">--</div><div class="eclipse-cd-unit">Sec</div></div>
+          </div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-bottom:4px;" class="mono">
+            <span id="eclipse-cd-stage">Stage: Waiting for First Contact (C1)</span>
+            <span id="eclipse-cd-contacts">C1 -- · C2–C3 -- · C4 --</span>
+          </div>
+          <div class="eclipse-cd-bar-track"><div class="eclipse-cd-bar-fill" id="eclipse-cd-bar"></div></div>
+        </div>
+        <div class="eclipse-cd-controls">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <label for="eclipse-alert-lead" class="metric-label" style="margin:0;">Alert Before C1</label>
+            <select id="eclipse-alert-lead" class="field-select mono" style="min-height:30px;padding:2px 8px;font-size:11.5px;">
+              <option value="15">15 min</option>
+              <option value="60" selected>60 min</option>
+              <option value="180">3 hours</option>
+              <option value="540">Sutak (9h)</option>
+            </select>
+            <button type="button" class="saait-chime-btn" id="eclipse-notif-toggle-btn" aria-pressed="false">Eclipse Browser Alert</button>
+            <button type="button" class="saait-chime-btn" id="eclipse-test-alert-btn">Test Alert</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="mini-btn" id="eclipse-focus-map-btn">Show on Maps</button>
+            <button type="button" class="mini-btn" id="eclipse-download-ics-btn">Add .ics Alert</button>
+          </div>
+        </div>
+      </section>
+
       <div class="ws-grid-2" id="ws-eclipse">
         <div class="ws-panel">
-          <h3>Solar &amp; Lunar Eclipses (Besselian Gamma &amp; Sutak)</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <h3 style="margin:0;" data-i18n="panelEclipse">Solar &amp; Lunar Eclipses (Besselian Gamma &amp; Sutak)</h3>
+            <button type="button" class="mini-btn" id="export-eclipses-csv-btn">Export Eclipses CSV</button>
+          </div>
           <div class="table-wrap" style="margin-bottom:0;border:none;">
             <table>
               <thead>
@@ -2506,36 +3310,37 @@
         </div>
         <div class="ws-panel">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <h3 style="margin:0;">Nepal Eclipse Visibility Map (Click City)</h3>
+            <h3 style="margin:0;" data-i18n="panelNepalEclipse">Nepal Eclipse Visibility Map (Click City)</h3>
             <select class="field-select mono" id="nepal-eclipse-select" aria-label="Select eclipse" style="min-height:28px;padding:3px 8px;font-size:11px;"></select>
           </div>
           <svg id="nepal-eclipse-svg" viewBox="0 0 540 245" style="width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--border);border-radius:6px;" role="img" aria-label="Nepal eclipse visibility and city altitude map"></svg>
           <div class="mono" style="font-size:11px;color:var(--text-muted);margin-top:6px;" id="nepal-eclipse-caption">Select an eclipse to inspect local Nepal visibility &amp; shadow band.</div>
         </div>
+        <div class="ws-panel" id="global-eclipse-map-panel" style="grid-column:1 / -1;"></div>
       </div>
 
       <!-- Row 5: Choghadiya/Hora + Vimshottari Dasha + Moon Shodashvarga -->
       <div class="ws-grid-3" id="ws-muhurta">
         <div class="ws-panel">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <h3 style="margin:0;">Choghadiya &amp; Hora</h3>
+            <h3 style="margin:0;" data-i18n="panelChoghadiya">Choghadiya &amp; Hora</h3>
             <div class="segmented" role="group" aria-label="Muhurta slot view">
-              <button class="seg-btn active" data-slot-mode="day">Day</button>
-              <button class="seg-btn" data-slot-mode="night">Night</button>
-              <button class="seg-btn" data-slot-mode="hora">Hora</button>
+              <button class="seg-btn active" data-slot-mode="day" data-i18n="slotDay">Day</button>
+              <button class="seg-btn" data-slot-mode="night" data-i18n="slotNight">Night</button>
+              <button class="seg-btn" data-slot-mode="hora" data-i18n="slotHora">Hora</button>
             </div>
           </div>
           <div class="kv-list" id="choghadiya-list" style="margin-top:4px;"></div>
         </div>
         <div class="ws-panel">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <h3 style="margin:0;">Vimshottari Dasha</h3>
+            <h3 style="margin:0;" data-i18n="panelDasha">Vimshottari Dasha</h3>
             <span class="mono" style="font-size:11px;color:var(--text-muted);" id="dasha-head-note">From Moon</span>
           </div>
           <div class="kv-list" id="dasha-list" style="margin-top:4px;"></div>
         </div>
         <div class="ws-panel">
-          <h3>Moon Shodashvarga (D1–D60)</h3>
+          <h3 data-i18n="panelVarga">Moon Shodashvarga (D1–D60)</h3>
           <div class="forecast-strip" id="shodashvarga-strip" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0;"></div>
           <div class="note-strip" id="special-yogas-strip" style="margin-top:10px;padding:10px;font-size:12px;">--</div>
         </div>
@@ -2544,15 +3349,15 @@
       <!-- Row 6: Ashtakavarga + Shadbala + Combustion -->
       <div class="ws-grid-3" id="ws-deep">
         <div class="ws-panel">
-          <h3>Sarvashtakavarga (337 Bindu Law)</h3>
+          <h3 data-i18n="panelAshtaka">Sarvashtakavarga (337 Bindu Law)</h3>
           <div class="forecast-strip" id="ashtakavarga-strip" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0;"></div>
         </div>
         <div class="ws-panel">
-          <h3>Shadbala (6-Fold Strength · Rupas)</h3>
+          <h3 data-i18n="panelShadbala">Shadbala (6-Fold Strength · Rupas)</h3>
           <div class="kv-list" id="shadbala-list" style="margin-top:0;border-top:none;"></div>
         </div>
         <div class="ws-panel">
-          <h3>Asta / Udaya (Combustion)</h3>
+          <h3 data-i18n="panelCombustion">Asta / Udaya (Combustion)</h3>
           <div class="kv-list" id="combustion-list" style="margin-top:0;border-top:none;"></div>
         </div>
       </div>
@@ -2560,7 +3365,7 @@
       <!-- Row 7: Muhurat Solver + Ashtakoota Gun Milan -->
       <div class="ws-grid-2" id="ws-match">
         <div class="ws-panel">
-          <h3>Auspicious Muhurat Solver (Guru/Shukra Udaya)</h3>
+          <h3 data-i18n="panelMuhurat">Auspicious Muhurat Solver (Guru/Shukra Udaya)</h3>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
             <select class="field-select" id="muhurat-type-select" aria-label="Muhurat type">
               <option value="bibaha">Bibaha (Wedding)</option>
@@ -2568,7 +3373,7 @@
               <option value="griha-pravesh">Griha Pravesh</option>
               <option value="pasni">Pasni</option>
             </select>
-            <button class="secondary-btn" id="find-muhurat-btn">Find Muhurats</button>
+            <button class="secondary-btn" id="find-muhurat-btn" data-i18n="findMuhuratBtn">Find Muhurats</button>
           </div>
           <div class="kv-list" id="muhurat-list" style="margin-top:4px;"></div>
         </div>
@@ -2597,7 +3402,7 @@
               <input class="field-input mono" type="number" step="0.1" id="gm-girl-deg" value="112.8">
             </div>
           </div>
-          <button class="secondary-btn" id="gm-calc-btn" style="margin-bottom:8px;">Score Gun Milan</button>
+          <button class="secondary-btn" id="gm-calc-btn" style="margin-bottom:8px;" data-i18n="scoreGunMilanBtn">Score Gun Milan</button>
           <div class="kv-list" id="gm-result-list" style="margin-top:4px;"></div>
         </div>
       </div>
@@ -2607,17 +3412,17 @@
     <section id="view-accuracy" class="view" aria-label="Accuracy">
       <div class="section-head">
         <h2 id="golden-heading">Golden anchor verification</h2>
-        <span>Live browser verification against canonical Bikram Sambat anchors</span>
+        <span data-i18n="goldenSub">Live browser verification against canonical Bikram Sambat anchors</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Anchor</th>
-              <th>Expected AD</th>
-              <th>Engine AD</th>
-              <th>Result</th>
-              <th>Source status</th>
+              <th data-i18n="thAnchor">Anchor</th>
+              <th data-i18n="thExpectedAd">Expected AD</th>
+              <th data-i18n="thEngineAd">Engine AD</th>
+              <th data-i18n="thResult">Result</th>
+              <th data-i18n="thSourceStatus">Source status</th>
             </tr>
           </thead>
           <tbody id="golden-tbody"></tbody>
@@ -2626,10 +3431,10 @@
 
       <div class="panel" style="margin-bottom:24px;">
         <div class="section-head" style="margin-bottom:6px;">
-          <h2>BS 2084 baseline forecast vs live engine</h2>
+          <h2 data-i18n="forecastTitle">BS 2084 baseline forecast vs live engine</h2>
           <span id="forecast-summary" class="mono">Comparing…</span>
         </div>
-        <p style="font-size:13px;color:var(--text-muted);">
+        <p style="font-size:13px;color:var(--text-muted);" data-i18n="forecastDesc">
           Frozen baseline prior to the official 2084 almanac. Any differences remain visible for transparent verification.
         </p>
         <div class="forecast-strip" id="forecast-strip"></div>
@@ -2637,17 +3442,17 @@
       </div>
 
       <div class="section-head">
-        <h2>Multi-year cross-check (BS 2078–2084)</h2>
-        <span>Cross-checked against published month-length reference tables</span>
+        <h2 data-i18n="crossCheckTitle">Multi-year cross-check (BS 2078–2084)</h2>
+        <span data-i18n="crossCheckSub">Cross-checked against published month-length reference tables</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>BS year</th>
-              <th>Tier</th>
-              <th>Matched</th>
-              <th>Source &amp; differences</th>
+              <th data-i18n="thBsYear">BS year</th>
+              <th data-i18n="thTier">Tier</th>
+              <th data-i18n="thMatched">Matched</th>
+              <th data-i18n="thSourceDiff">Source &amp; differences</th>
             </tr>
           </thead>
           <tbody id="ref-scores-tbody"></tbody>
@@ -2655,22 +3460,26 @@
       </div>
 
       <div class="section-head">
-        <h2>Diagnostics &amp; historical benchmark (BS 1970–2100)</h2>
+        <h2 data-i18n="diagTitle">Diagnostics &amp; historical benchmark (BS 1970–2100)</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="secondary-btn" id="run-diag-btn">Run live audit (BS 2083)</button>
-          <button class="secondary-btn" id="run-bench-btn">Run 131-year benchmark</button>
+          <button class="secondary-btn" id="run-diag-btn" data-i18n="runDiagBtn">Run live audit (BS 2083)</button>
+          <button class="secondary-btn" id="run-bench-btn" data-i18n="runBenchBtn">Run 131-year benchmark</button>
         </div>
       </div>
       <div class="panel" id="diag-panel" style="margin-bottom:24px;">
-        <p style="font-size:13px;color:var(--text-muted);">
-          Run a full 365-day comparison of Surya-Nepal vs Modern-Drik, kshaya/vriddhi boundaries, parameter ablations, or a 131-year (1,572-month) round-trip and golden schema benchmark directly in the browser.
+        <p style="font-size:13px;color:var(--text-muted);" data-i18n="diagIntro">
+          Run a full 365-day comparison of Surya-Nepal vs Modern-Drik, kshaya/vriddhi boundaries, parameter ablations, or a 131-year (1,572-month) round-trip benchmark directly in the browser.
         </p>
       </div>
+
+      <div class="panel" id="profile-diff-panel" style="margin-bottom:24px;"></div>
+
+      <div class="panel" id="verification-lab-panel" style="margin-bottom:24px;"></div>
     </section>
   </main>
 
   <footer>
-    <span>nMiti · Offline-first Bikram Sambat &amp; Panchang engine</span>
+    <span data-i18n="footerCopy">nMiti · Offline-first Bikram Sambat &amp; Panchang engine</span>
     <div>
       <a href="https://github.com/hypertechlimited/np.date-and-time" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
@@ -2681,15 +3490,15 @@
   <aside class="drawer" id="proof-drawer" aria-label="How we know provenance inspector" aria-hidden="true">
     <div class="drawer-head">
       <div>
-        <div class="kicker" style="margin:0;">How we know</div>
-        <h2 style="font-size:18px;font-weight:600;" id="drawer-title">Day provenance</h2>
+        <div class="kicker" style="margin:0;" data-i18n="drawerKicker">How we know</div>
+        <h2 style="font-size:18px;font-weight:600;" id="drawer-title" data-i18n="drawerTitle">Day provenance</h2>
       </div>
-      <button class="secondary-btn" id="drawer-close-btn">Close</button>
+      <button class="secondary-btn" id="drawer-close-btn" data-i18n="btnClose">Close</button>
     </div>
     <div class="kv-list" id="drawer-kv"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;">
-      <span class="kicker" style="margin:0;">Raw SourcedValue JSON</span>
-      <button class="secondary-btn" id="drawer-copy-btn">Copy JSON</button>
+      <span class="kicker" style="margin:0;" data-i18n="drawerRawLabel">Raw SourcedValue JSON</span>
+      <button class="secondary-btn" id="drawer-copy-btn" data-i18n="btnCopyJson">Copy JSON</button>
     </div>
     <pre class="code-box" id="drawer-json"></pre>
   </aside>
@@ -2728,10 +3537,10 @@
   <div class="pwa-modal" id="pwa-install-modal" role="dialog" aria-modal="true" aria-labelledby="pwa-modal-title">
     <div class="pwa-modal-card">
       <div class="drawer-head" style="margin-bottom:12px;padding-bottom:10px;">
-        <h2 id="pwa-modal-title" style="font-size:17px;font-weight:700;">Install nMiti Offline App</h2>
-        <button type="button" class="secondary-btn" id="pwa-modal-close">Close</button>
+        <h2 id="pwa-modal-title" style="font-size:17px;font-weight:700;" data-i18n="pwaModalTitle">Install nMiti Offline App</h2>
+        <button type="button" class="secondary-btn" id="pwa-modal-close" data-i18n="btnClose">Close</button>
       </div>
-      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;" id="pwa-modal-desc">
+      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;" id="pwa-modal-desc" data-i18n="pwaModalDesc">
         Install nMiti on your home screen or desktop for instant offline access to BS/AD dates, Panchang, Global Saait world maps, and Nepali Cina generation.
       </p>
       <div class="kv-list" style="margin-top:0;">
@@ -2746,10 +3555,10 @@
   <div class="pwa-modal" id="custom-city-modal" role="dialog" aria-modal="true" aria-labelledby="custom-city-modal-title">
     <div class="pwa-modal-card">
       <div class="drawer-head" style="margin-bottom:12px;padding-bottom:10px;">
-        <h2 id="custom-city-modal-title" style="font-size:17px;font-weight:700;">Add Custom Offline Location</h2>
-        <button type="button" class="secondary-btn" id="custom-city-close">Close</button>
+        <h2 id="custom-city-modal-title" style="font-size:17px;font-weight:700;" data-i18n="customCityTitle">Add Custom Offline Location</h2>
+        <button type="button" class="secondary-btn" id="custom-city-close" data-i18n="btnClose">Close</button>
       </div>
-      <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+      <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;" data-i18n="customCityDesc">
         Pin any town, village, or hospital globally for offline Panchang, Global Saait, and Cina Lagna. Stored strictly on this device.
       </p>
       <div class="form-row" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:8px;">
@@ -2782,8 +3591,12 @@
           <input class="field-input mono" type="number" step="10" min="0" max="8850" id="custom-city-elev" value="1030">
         </div>
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px;">
-        <button type="button" class="primary-btn" id="custom-city-save">Save &amp; Select City</button>
+      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px;">
+        <button type="button" class="secondary-btn geo-btn" id="custom-city-gps-btn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          <span data-i18n="geoFillBtn">Fill from GPS</span>
+        </button>
+        <button type="button" class="primary-btn" id="custom-city-save" data-i18n="customCitySave">Save &amp; Select City</button>
       </div>
       <div id="custom-city-err" style="font-size:12px;color:var(--err);min-height:16px;"></div>
       <div class="kv-list" id="custom-cities-list" style="margin-top:6px;"></div>
@@ -2794,10 +3607,10 @@
   <div class="pwa-modal" id="backup-modal" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
     <div class="pwa-modal-card">
       <div class="drawer-head" style="margin-bottom:12px;padding-bottom:10px;">
-        <h2 id="backup-modal-title" style="font-size:17px;font-weight:700;">Encrypted Offline Backup &amp; Restore</h2>
-        <button type="button" class="secondary-btn" id="backup-modal-close">Close</button>
+        <h2 id="backup-modal-title" style="font-size:17px;font-weight:700;" data-i18n="backupTitle">Encrypted Offline Backup &amp; Restore</h2>
+        <button type="button" class="secondary-btn" id="backup-modal-close" data-i18n="btnClose">Close</button>
       </div>
-      <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+      <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;" data-i18n="backupDesc">
         Uses browser WebCrypto (PBKDF2 + AES-256-GCM) locally on-device. Your passphrase never leaves this browser.
       </p>
       <div class="field-group" style="margin-bottom:10px;">
@@ -2805,13 +3618,69 @@
         <input class="field-input" type="password" id="backup-passphrase" placeholder="Enter passphrase">
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-        <button type="button" class="primary-btn" id="backup-download-enc-btn">Download Encrypted .nmiti</button>
-        <label class="secondary-btn" for="backup-file-input" style="cursor:pointer;">Import Backup File</label>
+        <button type="button" class="primary-btn" id="backup-download-enc-btn" data-i18n="backupDownload">Download Encrypted .nmiti</button>
+        <label class="secondary-btn" for="backup-file-input" style="cursor:pointer;" data-i18n="backupImport">Import Backup File</label>
         <input type="file" id="backup-file-input" accept=".json,.nmiti" style="display:none;">
       </div>
       <div id="backup-status" style="font-size:12px;color:var(--text-muted);min-height:18px;"></div>
     </div>
   </div>
+
+  <!-- Quick-Jump Offline Command Palette (⌘K / Ctrl+K) -->
+  <div class="pwa-modal" id="cmd-palette-modal" role="dialog" aria-modal="true" aria-labelledby="cmd-palette-title">
+    <div class="pwa-modal-card cmd-palette-card">
+      <h2 id="cmd-palette-title" class="sr-only" data-i18n="cmdTitle">Quick Jump &amp; Commands</h2>
+      <div class="cmd-search-bar">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input type="search" class="cmd-search-input" id="cmd-search-input" data-i18n-placeholder="cmdPlaceholder" placeholder="Search views, 220+ cities, or actions…" autocomplete="off">
+        <button type="button" class="mini-btn" id="cmd-close-btn">Esc</button>
+      </div>
+      <div class="cmd-results" id="cmd-results" role="listbox" aria-label="Quick jump results"></div>
+    </div>
+  </div>
+
+  <!-- Multi-Page Bhittepatro PDF Export Options Modal -->
+  <div class="pwa-modal" id="bhitte-pdf-modal" role="dialog" aria-modal="true" aria-labelledby="bhitte-pdf-title">
+    <div class="pwa-modal-card">
+      <div class="drawer-head" style="margin-bottom:12px;padding-bottom:10px;">
+        <h2 id="bhitte-pdf-title" style="font-size:17px;font-weight:700;">Multi-Page Bhittepatro PDF Export</h2>
+        <button type="button" class="secondary-btn" id="bhitte-pdf-close">Close</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+        Generates clean A4 Landscape wall calendar sheets directly offline via your browser's Print → Save as PDF dialog, with Nepali crimson Saturdays, Rajpatra holidays, and an auspicious festival &amp; yoga digest on each page.
+      </p>
+      <div class="form-row bhitte-pdf-form-row" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px;">
+        <div class="field-group">
+          <label for="bhitte-pdf-scope">Page Span</label>
+          <select class="field-select" id="bhitte-pdf-scope">
+            <option value="1">Current Month (1 Page)</option>
+            <option value="3">Quarter — 3 Months (3 Pages)</option>
+            <option value="6">Ayana — 6 Months (6 Pages)</option>
+            <option value="12" selected>Full BS Year — 12 Months (12 Pages)</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="bhitte-pdf-start">Starting Month</label>
+          <select class="field-select" id="bhitte-pdf-start">
+            <option value="current" selected>Currently Viewed Month</option>
+            <option value="baisakh">Baisakh 1 (Full Year Start)</option>
+          </select>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);margin-bottom:14px;cursor:pointer;">
+        <input type="checkbox" id="bhitte-pdf-auspicious" checked style="width:16px;height:16px;">
+        <span>Include Auspicious Festival, Ekadashi, Sarvartha/Amrit Siddhi &amp; Sankranti highlights</span>
+      </label>
+      <div class="mono" style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px;" id="bhitte-pdf-preview-note">--</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+        <button type="button" class="secondary-btn" id="bhitte-pdf-cancel">Cancel</button>
+        <button type="button" class="primary-btn" id="bhitte-pdf-run">Export Multi-Page PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Off-screen Multi-Page Bhittepatro Print Sheets (Active only during print/PDF export) -->
+  <div class="bhitte-print-container" id="bhitte-print-container" aria-hidden="true"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

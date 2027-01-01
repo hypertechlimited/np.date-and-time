@@ -1,12 +1,12 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "nMiti — Nepali Calendar & Panchang",
   "short_name": "nMiti",
   "description": "Offline-first Bikram Sambat calendar, Panchang, Global Saait world map, and Nepali Cina / Kundali workbench.",
   "lang": "en",
   "dir": "ltr",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0B0E17",
   "theme_color": "#0B0E17",
@@ -15,25 +15,25 @@
   "categories": ["utilities", "productivity", "lifestyle"],
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/pwa-192x192.png",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "./pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

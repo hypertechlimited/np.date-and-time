@@ -16,6 +16,7 @@ import {
   jdToNptDate,
   norm360,
   signedDiffDeg,
+  utcJdToTtJd,
 } from './astronomy';
 import {
   computeModernMoonDistanceKm,
@@ -28,6 +29,73 @@ import type { EclipseEvent, ObserverLocation } from './types';
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 const SYNODIC_MONTH = 29.530588861;
+
+interface CachedSyzygyEclipse {
+  kind: 'solar' | 'lunar';
+  jdUtc: number;
+  latDeg: number;
+  distKm: number;
+  cls: NonNullable<ReturnType<typeof classifySolarEclipse>> | NonNullable<ReturnType<typeof classifyLunarEclipse>>;
+  md: ReturnType<typeof computeModernDrik>;
+  sn: ReturnType<typeof computeSuryaNepal>;
+}
+
+const syzygyCache = new Map<number, CachedSyzygyEclipse[]>();
+
+function getGlobalEclipsesInYear(adYear: number): CachedSyzygyEclipse[] {
+  const cached = syzygyCache.get(adYear);
+  if (cached) return cached;
+
+  const startJd = gregorianToJd(adYear, 1, 1, 0);
+  const endJd = gregorianToJd(adYear + 1, 1, 1, 0);
+  const k0 = Math.floor((startJd - 2451550.09766) / SYNODIC_MONTH) - 1;
+  const out: CachedSyzygyEclipse[] = [];
+
+  for (let k = k0; k <= k0 + 15; k++) {
+    const nmJd = refineSyzygy(2451550.09766 + k * SYNODIC_MONTH, 0);
+    if (nmJd >= startJd && nmJd < endJd) {
+      const nmJdTt = utcJdToTtJd(nmJd);
+      const latDeg = computeModernMoonLatitudeDeg(nmJdTt);
+      const distKm = computeModernMoonDistanceKm(nmJdTt);
+      const cls = classifySolarEclipse(Math.abs(latDeg), distKm, latDeg);
+      if (cls) {
+        out.push({
+          kind: 'solar',
+          jdUtc: nmJd,
+          latDeg,
+          distKm,
+          cls,
+          md: computeModernDrik(nmJd),
+          sn: computeSuryaNepal(nmJd),
+        });
+      }
+    }
+
+    const fmJd = refineSyzygy(2451550.09766 + (k + 0.5) * SYNODIC_MONTH, 180);
+    if (fmJd >= startJd && fmJd < endJd) {
+      const fmJdTt = utcJdToTtJd(fmJd);
+      const latDeg = computeModernMoonLatitudeDeg(fmJdTt);
+      const distKm = computeModernMoonDistanceKm(fmJdTt);
+      const cls = classifyLunarEclipse(Math.abs(latDeg), distKm, latDeg);
+      if (cls) {
+        out.push({
+          kind: 'lunar',
+          jdUtc: fmJd,
+          latDeg,
+          distKm,
+          cls,
+          md: computeModernDrik(fmJd),
+          sn: computeSuryaNepal(fmJd),
+        });
+      }
+    }
+  }
+
+  out.sort((a, b) => a.jdUtc - b.jdUtc);
+  if (syzygyCache.size >= 64) syzygyCache.clear();
+  syzygyCache.set(adYear, out);
+  return out;
+}
 
 function refineSyzygy(approxJdUtc: number, targetElongDeg: 0 | 180): number {
   let lo = approxJdUtc - 2.5;
@@ -237,113 +305,363 @@ export function findEclipsesInYear(
   adYear: number,
   observer: ObserverLocation = OBSERVER_PRESETS[0]
 ): EclipseEvent[] {
-  const startJd = gregorianToJd(adYear, 1, 1, 0);
-  const endJd = gregorianToJd(adYear + 1, 1, 1, 0);
-  const k0 = Math.floor((startJd - 2451550.09766) / SYNODIC_MONTH) - 1;
+  const globals = getGlobalEclipsesInYear(adYear);
   const events: EclipseEvent[] = [];
 
-  for (let k = k0; k <= k0 + 15; k++) {
-    // Solar eclipse check (New Moon)
-    const nmApprox = 2451550.09766 + k * SYNODIC_MONTH;
-    const nmJd = refineSyzygy(nmApprox, 0);
-    if (nmJd >= startJd && nmJd < endJd) {
-      const latDeg = computeModernMoonLatitudeDeg(nmJd);
-      const distKm = computeModernMoonDistanceKm(nmJd);
-      const cls = classifySolarEclipse(Math.abs(latDeg), distKm, latDeg);
-      if (cls) {
-        const md = computeModernDrik(nmJd);
-        const sn = computeSuryaNepal(nmJd);
-        const tropSun = norm360(md.sunLongitude + md.ayanamsaDeg);
-        const alt = bodyAltitudeAtObserver(tropSun, 0, nmJd, observer);
-        const c1Jd = nmJd - cls.halfDurationMin / 1440;
-        const c4Jd = nmJd + cls.halfDurationMin / 1440;
-        const c2Jd = cls.totalityHalfMin > 0 ? nmJd - cls.totalityHalfMin / 1440 : undefined;
-        const c3Jd = cls.totalityHalfMin > 0 ? nmJd + cls.totalityHalfMin / 1440 : undefined;
-        // Classical Sutak Kaal: 12 hours before Solar eclipse when visible locally
-        const visibleLocally = alt > -2;
-        const nodeDist = Math.min(
-          Math.abs(signedDiffDeg(md.moonLongitude, md.rahuLongitude)),
-          Math.abs(signedDiffDeg(md.moonLongitude, md.ketuLongitude))
-        );
-        const suryaLat = 4.5 * Math.sin(norm360(sn.moonLongitude - sn.rahuLongitude) * DEG_TO_RAD);
-        events.push({
-          kind: 'solar',
-          phaseType: cls.phaseType,
-          maxJdUtc: nmJd,
-          nptDate: jdToNptDate(nmJd),
-          nptTime: formatNptTime(nmJd),
-          moonLatDeg: Number(latDeg.toFixed(3)),
-          nodeDistDeg: Number(nodeDist.toFixed(2)),
-          magnitude: cls.magnitude,
-          suryaMoonLatDeg: Number(suryaLat.toFixed(3)),
-          suryaAgrees: Math.abs(suryaLat) <= 1.65,
-          rule: 'New Moon syzygy + Besselian gamma approximation (Meeus Ch. 47/54)',
-          visibleLocally,
-          bodyAltitudeDeg: Number(alt.toFixed(1)),
-          contactStartNpt: formatNptTime(c1Jd),
-          contactEndNpt: formatNptTime(c4Jd),
-          c2Npt: c2Jd ? formatNptTime(c2Jd) : undefined,
-          c3Npt: c3Jd ? formatNptTime(c3Jd) : undefined,
-          obscurationPct: cls.obscurationPct,
-          gamma: cls.gamma,
-          durationMinutes: cls.halfDurationMin * 2,
-          sutakStartNpt: visibleLocally ? formatNptTime(c1Jd - 12 / 24) : undefined,
-          sutakEndNpt: visibleLocally ? formatNptTime(c4Jd) : undefined,
-          pathSample: cls.phaseType !== 'partial' ? approximateSolarPath(nmJd, cls.halfDurationMin, cls.gamma) : undefined,
-        });
-      }
-    }
+  for (const g of globals) {
+    const { jdUtc, latDeg, cls, md, sn } = g;
+    const nodeDist = Math.min(
+      Math.abs(signedDiffDeg(md.moonLongitude, md.rahuLongitude)),
+      Math.abs(signedDiffDeg(md.moonLongitude, md.ketuLongitude))
+    );
+    const suryaLat = 4.5 * Math.sin(norm360(sn.moonLongitude - sn.rahuLongitude) * DEG_TO_RAD);
+    const c1Jd = jdUtc - cls.halfDurationMin / 1440;
+    const c4Jd = jdUtc + cls.halfDurationMin / 1440;
+    const c2Jd = cls.totalityHalfMin > 0 ? jdUtc - cls.totalityHalfMin / 1440 : undefined;
+    const c3Jd = cls.totalityHalfMin > 0 ? jdUtc + cls.totalityHalfMin / 1440 : undefined;
 
-    // Lunar eclipse check (Full Moon)
-    const fmApprox = 2451550.09766 + (k + 0.5) * SYNODIC_MONTH;
-    const fmJd = refineSyzygy(fmApprox, 180);
-    if (fmJd >= startJd && fmJd < endJd) {
-      const latDeg = computeModernMoonLatitudeDeg(fmJd);
-      const distKm = computeModernMoonDistanceKm(fmJd);
-      const cls = classifyLunarEclipse(Math.abs(latDeg), distKm, latDeg);
-      if (cls) {
-        const md = computeModernDrik(fmJd);
-        const sn = computeSuryaNepal(fmJd);
-        const tropMoon = norm360(md.moonLongitude + md.ayanamsaDeg);
-        const alt = bodyAltitudeAtObserver(tropMoon, latDeg, fmJd, observer);
-        const c1Jd = fmJd - cls.halfDurationMin / 1440;
-        const c4Jd = fmJd + cls.halfDurationMin / 1440;
-        const c2Jd = cls.totalityHalfMin > 0 ? fmJd - cls.totalityHalfMin / 1440 : undefined;
-        const c3Jd = cls.totalityHalfMin > 0 ? fmJd + cls.totalityHalfMin / 1440 : undefined;
-        // Classical Sutak Kaal: 9 hours before Lunar eclipse (total/partial visible locally)
-        const visibleLocally = alt > -1 && cls.phaseType !== 'penumbral';
-        const nodeDist = Math.min(
-          Math.abs(signedDiffDeg(md.moonLongitude, md.rahuLongitude)),
-          Math.abs(signedDiffDeg(md.moonLongitude, md.ketuLongitude))
-        );
-        const suryaLat = 4.5 * Math.sin(norm360(sn.moonLongitude - sn.rahuLongitude) * DEG_TO_RAD);
-        events.push({
-          kind: 'lunar',
-          phaseType: cls.phaseType,
-          maxJdUtc: fmJd,
-          nptDate: jdToNptDate(fmJd),
-          nptTime: formatNptTime(fmJd),
-          moonLatDeg: Number(latDeg.toFixed(3)),
-          nodeDistDeg: Number(nodeDist.toFixed(2)),
-          magnitude: cls.magnitude,
-          suryaMoonLatDeg: Number(suryaLat.toFixed(3)),
-          suryaAgrees: Math.abs(suryaLat) <= 1.65,
-          rule: 'Full Moon syzygy vs Earth umbral/penumbral shadow cones (Meeus Ch. 54)',
-          visibleLocally,
-          bodyAltitudeDeg: Number(alt.toFixed(1)),
-          contactStartNpt: formatNptTime(c1Jd),
-          contactEndNpt: formatNptTime(c4Jd),
-          c2Npt: c2Jd ? formatNptTime(c2Jd) : undefined,
-          c3Npt: c3Jd ? formatNptTime(c3Jd) : undefined,
-          obscurationPct: cls.obscurationPct,
-          gamma: cls.gamma,
-          durationMinutes: cls.halfDurationMin * 2,
-          sutakStartNpt: visibleLocally ? formatNptTime(c1Jd - 9 / 24) : undefined,
-          sutakEndNpt: visibleLocally ? formatNptTime(c4Jd) : undefined,
-        });
-      }
+    if (g.kind === 'solar') {
+      const tropSun = norm360(md.sunLongitude + md.ayanamsaDeg);
+      const alt = bodyAltitudeAtObserver(tropSun, 0, jdUtc, observer);
+      const altC1 = bodyAltitudeAtObserver(tropSun, 0, c1Jd, observer);
+      const altC4 = bodyAltitudeAtObserver(tropSun, 0, c4Jd, observer);
+      // Classical Sutak Kaal: 12 hours before Solar eclipse when visible locally
+      const visibleLocally = alt > -2 || altC1 > 0 || altC4 > 0;
+      const sutakJd = visibleLocally ? c1Jd - 12 / 24 : undefined;
+      events.push({
+        kind: 'solar',
+        phaseType: cls.phaseType,
+        maxJdUtc: jdUtc,
+        nptDate: jdToNptDate(jdUtc),
+        nptTime: formatNptTime(jdUtc),
+        moonLatDeg: Number(latDeg.toFixed(3)),
+        nodeDistDeg: Number(nodeDist.toFixed(2)),
+        magnitude: cls.magnitude,
+        suryaMoonLatDeg: Number(suryaLat.toFixed(3)),
+        suryaAgrees: Math.abs(suryaLat) <= 1.65,
+        rule: 'New Moon syzygy (TT/ΔT) + Besselian gamma approximation (Meeus Ch. 47/54)',
+        visibleLocally,
+        bodyAltitudeDeg: Number(alt.toFixed(1)),
+        contactStartNpt: formatNptTime(c1Jd),
+        contactEndNpt: formatNptTime(c4Jd),
+        contactStartJdUtc: c1Jd,
+        contactEndJdUtc: c4Jd,
+        c2JdUtc: c2Jd,
+        c3JdUtc: c3Jd,
+        sutakStartJdUtc: sutakJd,
+        c2Npt: c2Jd ? formatNptTime(c2Jd) : undefined,
+        c3Npt: c3Jd ? formatNptTime(c3Jd) : undefined,
+        obscurationPct: cls.obscurationPct,
+        gamma: cls.gamma,
+        durationMinutes: cls.halfDurationMin * 2,
+        sutakStartNpt: sutakJd ? formatNptTime(sutakJd) : undefined,
+        sutakEndNpt: visibleLocally ? formatNptTime(c4Jd) : undefined,
+        pathSample: cls.phaseType !== 'partial' ? approximateSolarPath(jdUtc, cls.halfDurationMin, cls.gamma) : undefined,
+      });
+    } else {
+      const tropMoon = norm360(md.moonLongitude + md.ayanamsaDeg);
+      const alt = bodyAltitudeAtObserver(tropMoon, latDeg, jdUtc, observer);
+      const altC1 = bodyAltitudeAtObserver(tropMoon, latDeg, c1Jd, observer);
+      const altC4 = bodyAltitudeAtObserver(tropMoon, latDeg, c4Jd, observer);
+      // Classical Sutak Kaal: 9 hours before Lunar eclipse (total/partial visible locally at C1/Max/C4)
+      const visibleLocally = (alt > -1 || altC1 > 0 || altC4 > 0) && cls.phaseType !== 'penumbral';
+      const sutakJd = visibleLocally ? c1Jd - 9 / 24 : undefined;
+      events.push({
+        kind: 'lunar',
+        phaseType: cls.phaseType,
+        maxJdUtc: jdUtc,
+        nptDate: jdToNptDate(jdUtc),
+        nptTime: formatNptTime(jdUtc),
+        moonLatDeg: Number(latDeg.toFixed(3)),
+        nodeDistDeg: Number(nodeDist.toFixed(2)),
+        magnitude: cls.magnitude,
+        suryaMoonLatDeg: Number(suryaLat.toFixed(3)),
+        suryaAgrees: Math.abs(suryaLat) <= 1.65,
+        rule: 'Full Moon syzygy (TT/ΔT) vs Earth umbral/penumbral shadow cones (Meeus Ch. 54)',
+        visibleLocally,
+        bodyAltitudeDeg: Number(alt.toFixed(1)),
+        contactStartNpt: formatNptTime(c1Jd),
+        contactEndNpt: formatNptTime(c4Jd),
+        contactStartJdUtc: c1Jd,
+        contactEndJdUtc: c4Jd,
+        c2JdUtc: c2Jd,
+        c3JdUtc: c3Jd,
+        sutakStartJdUtc: sutakJd,
+        c2Npt: c2Jd ? formatNptTime(c2Jd) : undefined,
+        c3Npt: c3Jd ? formatNptTime(c3Jd) : undefined,
+        obscurationPct: cls.obscurationPct,
+        gamma: cls.gamma,
+        durationMinutes: cls.halfDurationMin * 2,
+        sutakStartNpt: sutakJd ? formatNptTime(sutakJd) : undefined,
+        sutakEndNpt: visibleLocally ? formatNptTime(c4Jd) : undefined,
+      });
     }
   }
 
-  return events.sort((a, b) => a.maxJdUtc - b.maxJdUtc);
+  return events;
 }
+
+export interface EclipseVisibilityMap {
+  kind: EclipseEvent['kind'];
+  phaseType: EclipseEvent['phaseType'];
+  subPointLatDeg: number;
+  subPointLonDeg: number;
+  visibleHemispherePoly: Array<{ latDeg: number; lonDeg: number }>;
+  centralPath: Array<{ latDeg: number; lonDeg: number; utcTime: string }>;
+}
+
+/**
+ * Compute the global offline visibility footprint (sub-solar / sub-lunar point
+ * at maximum eclipse and illuminated/visible hemisphere contour) for mapping.
+ */
+export function computeEclipseVisibilityMap(eclipse: EclipseEvent): EclipseVisibilityMap {
+  const jd = eclipse.maxJdUtc;
+  const md = computeModernDrik(jd);
+  const { trueObliquityDeg } = computeNutationAndObliquity(jd);
+  const eps = trueObliquityDeg * DEG_TO_RAD;
+  const tropLonDeg =
+    eclipse.kind === 'solar'
+      ? norm360(md.sunLongitude + md.ayanamsaDeg)
+      : norm360(md.moonLongitude + md.ayanamsaDeg);
+  const tropLatDeg = eclipse.kind === 'solar' ? 0 : eclipse.moonLatDeg;
+  const lam = tropLonDeg * DEG_TO_RAD;
+  const bet = tropLatDeg * DEG_TO_RAD;
+
+  const decRad = Math.asin(
+    Math.max(-1, Math.min(1, Math.sin(bet) * Math.cos(eps) + Math.cos(bet) * Math.sin(eps) * Math.sin(lam)))
+  );
+  const raDeg =
+    Math.atan2(
+      Math.sin(lam) * Math.cos(eps) - Math.tan(bet) * Math.sin(eps),
+      Math.cos(lam)
+    ) * RAD_TO_DEG;
+
+  const t = (jd - 2451545.0) / 36525;
+  const gmstDeg = norm360(
+    280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * t * t
+  );
+  const subPointLatDeg = Number((decRad * RAD_TO_DEG).toFixed(2));
+  const subPointLonDeg = Number(signedDiffDeg(raDeg, gmstDeg).toFixed(2));
+
+  // Sample great-circle terminator (altitude = 0°) around sub-point
+  const visibleHemispherePoly: Array<{ latDeg: number; lonDeg: number }> = [];
+  const phi0 = subPointLatDeg * DEG_TO_RAD;
+  const lam0 = subPointLonDeg * DEG_TO_RAD;
+  for (let az = 0; az <= 360; az += 5) {
+    const theta = az * DEG_TO_RAD;
+    const latRad = Math.asin(Math.max(-1, Math.min(1, Math.cos(phi0) * Math.cos(theta))));
+    const lonRad =
+      lam0 + Math.atan2(Math.sin(theta), -Math.sin(phi0) * Math.cos(theta));
+    visibleHemispherePoly.push({
+      latDeg: Number((latRad * RAD_TO_DEG).toFixed(2)),
+      lonDeg: Number(signedDiffDeg(lonRad * RAD_TO_DEG, 0).toFixed(2)),
+    });
+  }
+
+  return {
+    kind: eclipse.kind,
+    phaseType: eclipse.phaseType,
+    subPointLatDeg,
+    subPointLonDeg,
+    visibleHemispherePoly,
+    centralPath: eclipse.pathSample ?? [],
+  };
+}
+
+function jdToUtcMs(jd: number): number {
+  return (jd - 2440587.5) * 86_400_000;
+}
+
+export interface UpcomingEclipseQuery {
+  nowUtcMs?: number;
+  observer?: ObserverLocation;
+  kind?: EclipseEvent['kind'];
+  phaseType?: EclipseEvent['phaseType'];
+  visibleOnly?: boolean;
+  maxSearchYears?: number;
+}
+
+/**
+ * Find the next upcoming eclipse matching filter criteria (e.g., total lunar
+ * eclipse visible from Nepal) starting at `nowUtcMs`.
+ */
+export function findUpcomingEclipse(query: UpcomingEclipseQuery = {}): EclipseEvent | null {
+  const nowUtcMs = query.nowUtcMs ?? Date.now();
+  const observer = query.observer ?? OBSERVER_PRESETS[0];
+  const visibleOnly = query.visibleOnly ?? true;
+  const maxYears = Math.max(1, Math.min(20, Math.round(query.maxSearchYears ?? 12)));
+  const startYear = new Date(nowUtcMs).getUTCFullYear();
+
+  for (let yr = startYear; yr <= startYear + maxYears; yr++) {
+    const events = findEclipsesInYear(yr, observer);
+    for (const ev of events) {
+      if (query.kind && ev.kind !== query.kind) continue;
+      if (query.phaseType && ev.phaseType !== query.phaseType) continue;
+      if (visibleOnly && !ev.visibleLocally) continue;
+      const endJd = ev.contactEndJdUtc ?? ev.maxJdUtc + ev.durationMinutes / 2880;
+      if (jdToUtcMs(endJd) >= nowUtcMs - 60_000) {
+        return ev;
+      }
+    }
+  }
+  return null;
+}
+
+export type EclipseCountdownStage =
+  | 'upcoming'
+  | 'sutak-active'
+  | 'partial'
+  | 'totality'
+  | 'completed';
+
+export interface EclipseCountdownState {
+  stage: EclipseCountdownStage;
+  targetName: string;
+  targetNameNe: string;
+  targetUtcMs: number;
+  remainingMs: number;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  eclipseProgressPct: number;
+  shouldNotify: boolean;
+  alertKey: string;
+  notifyTitle: string;
+  notifyBody: string;
+  notifyTitleNe: string;
+  notifyBodyNe: string;
+}
+
+/**
+ * Compute real-time countdown fields (`DD:HH:MM:SS`), phase stage, progress,
+ * and browser-notification trigger state for an eclipse event.
+ */
+export function evaluateEclipseCountdown(
+  event: EclipseEvent,
+  nowUtcMs: number,
+  leadMinutes = 60,
+  firedKeys: ReadonlySet<string> = new Set()
+): EclipseCountdownState {
+  const halfSpanDays = Math.max(1 / 48, event.durationMinutes / 2880);
+  const c1Ms = jdToUtcMs(event.contactStartJdUtc ?? event.maxJdUtc - halfSpanDays);
+  const c4Ms = jdToUtcMs(event.contactEndJdUtc ?? event.maxJdUtc + halfSpanDays);
+  const maxMs = jdToUtcMs(event.maxJdUtc);
+  const c2Ms = event.c2JdUtc ? jdToUtcMs(event.c2JdUtc) : undefined;
+  const c3Ms = event.c3JdUtc ? jdToUtcMs(event.c3JdUtc) : undefined;
+  const sutakMs = event.sutakStartJdUtc
+    ? jdToUtcMs(event.sutakStartJdUtc)
+    : c1Ms - (event.kind === 'solar' ? 12 : 9) * 3_600_000;
+
+  let stage: EclipseCountdownStage = 'upcoming';
+  let targetName = 'First Contact (C1)';
+  let targetNameNe = 'प्रथम स्पर्श (C1)';
+  let targetUtcMs = c1Ms;
+
+  if (nowUtcMs > c4Ms) {
+    stage = 'completed';
+    targetName = 'Eclipse Ended (C4)';
+    targetNameNe = 'ग्रहण मोक्ष (C4)';
+    targetUtcMs = c4Ms;
+  } else if (c2Ms !== undefined && c3Ms !== undefined && nowUtcMs >= c2Ms && nowUtcMs <= c3Ms) {
+    stage = 'totality';
+    targetName = nowUtcMs < maxMs ? 'Maximum Eclipse' : 'Totality Ends (C3)';
+    targetNameNe = nowUtcMs < maxMs ? 'मध्य ग्रहण' : 'खग्रास समाप्त (C3)';
+    targetUtcMs = nowUtcMs < maxMs ? maxMs : c3Ms;
+  } else if (nowUtcMs >= c1Ms && nowUtcMs <= c4Ms) {
+    stage = 'partial';
+    if (c2Ms !== undefined && nowUtcMs < c2Ms) {
+      targetName = 'Totality Starts (C2)';
+      targetNameNe = 'खग्रास आरम्भ (C2)';
+      targetUtcMs = c2Ms;
+    } else {
+      targetName = 'Eclipse Ends (C4)';
+      targetNameNe = 'ग्रहण मोक्ष (C4)';
+      targetUtcMs = c4Ms;
+    }
+  } else if (event.visibleLocally && nowUtcMs >= sutakMs && nowUtcMs < c1Ms) {
+    stage = 'sutak-active';
+    targetName = 'First Contact (C1)';
+    targetNameNe = 'सूतक चालु · प्रथम स्पर्श (C1)';
+    targetUtcMs = c1Ms;
+  }
+
+  const remainingMs = Math.max(0, targetUtcMs - nowUtcMs);
+  const totalSec = Math.floor(remainingMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  const eclipseProgressPct =
+    nowUtcMs <= c1Ms
+      ? 0
+      : nowUtcMs >= c4Ms
+        ? 100
+        : Number((((nowUtcMs - c1Ms) / Math.max(1, c4Ms - c1Ms)) * 100).toFixed(1));
+
+  // Trigger check: exact lead window before C1, Sutak onset, or Totality C2 onset
+  const clampedLead = Math.max(1, Math.min(720, Math.round(leadMinutes)));
+  const minUntilC1 = (c1Ms - nowUtcMs) / 60_000;
+  const minUntilSutak = (sutakMs - nowUtcMs) / 60_000;
+  const minUntilC2 = c2Ms !== undefined ? (c2Ms - nowUtcMs) / 60_000 : Infinity;
+
+  let triggerKind: 'c2' | 'c1' | 'sutak' | null = null;
+  if (minUntilC2 <= 5 && minUntilC2 >= -2) {
+    triggerKind = 'c2';
+  } else if (minUntilC1 <= clampedLead && minUntilC1 >= -2) {
+    triggerKind = 'c1';
+  } else if (event.visibleLocally && minUntilSutak <= 5 && minUntilSutak >= -2) {
+    triggerKind = 'sutak';
+  }
+
+  const dStr = `${event.nptDate.year}-${String(event.nptDate.month).padStart(2, '0')}-${String(event.nptDate.day).padStart(2, '0')}`;
+  const alertKey = `eclipse:${event.kind}:${event.phaseType}:${dStr}:${triggerKind ?? 'none'}:${clampedLead}`;
+  const shouldNotify = triggerKind !== null && !firedKeys.has(alertKey);
+
+  const labelType = `${event.phaseType === 'total' ? 'Total' : event.phaseType} ${event.kind === 'lunar' ? 'Lunar' : 'Solar'} Eclipse`;
+  const labelTypeNe = `${event.phaseType === 'total' ? 'खग्रास' : ''} ${event.kind === 'lunar' ? 'चन्द्र ग्रहण' : 'सूर्य ग्रहण'}`.trim();
+
+  let notifyTitle = `nMiti · ${labelType}`;
+  let notifyBody = `${dStr} · Max ${event.nptTime} NPT · C1 ${event.contactStartNpt ?? '--'}`;
+  let notifyTitleNe = `एनमिति · ${labelTypeNe}`;
+  let notifyBodyNe = `${dStr} · मध्य ${event.nptTime} NPT · स्पर्श ${event.contactStartNpt ?? '--'}`;
+
+  if (triggerKind === 'c2') {
+    notifyTitle = `Totality Begins Soon · ${labelType}`;
+    notifyBody = `C2 Totality at ${event.c2Npt ?? event.nptTime} NPT · Peak ${event.nptTime} NPT`;
+    notifyTitleNe = `खग्रास आरम्भ · ${labelTypeNe}`;
+    notifyBodyNe = `खग्रास समय ${event.c2Npt ?? event.nptTime} NPT · मध्य ${event.nptTime} NPT`;
+  } else if (triggerKind === 'sutak') {
+    notifyTitle = `Sutak Kaal Begins · ${labelType}`;
+    notifyBody = `Sutak window ${event.sutakStartNpt ?? ''}–${event.sutakEndNpt ?? ''} NPT`;
+    notifyTitleNe = `सूतक काल आरम्भ · ${labelTypeNe}`;
+    notifyBodyNe = `सूतक अवधि ${event.sutakStartNpt ?? ''}–${event.sutakEndNpt ?? ''} NPT`;
+  } else if (triggerKind === 'c1') {
+    notifyTitle = `${labelType} Approaching (C1 in ≤${clampedLead}m)`;
+    notifyBody = `First contact C1 at ${event.contactStartNpt ?? event.nptTime} NPT`;
+    notifyTitleNe = `${labelTypeNe} नजिकिँदै (स्पर्श ≤${clampedLead} मिनेट)`;
+    notifyBodyNe = `प्रथम स्पर्श ${event.contactStartNpt ?? event.nptTime} NPT`;
+  }
+
+  return {
+    stage,
+    targetName,
+    targetNameNe,
+    targetUtcMs,
+    remainingMs,
+    days,
+    hours,
+    minutes,
+    seconds,
+    eclipseProgressPct,
+    shouldNotify,
+    alertKey,
+    notifyTitle,
+    notifyBody,
+    notifyTitleNe,
+    notifyBodyNe,
+  };
+}
+
+

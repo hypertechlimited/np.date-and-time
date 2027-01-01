@@ -1,4 +1,12 @@
+import { buildBhittepatroMonthData, renderBhittepatroPrintSheets } from './modules/bhittepatro-print.js';
+import { loadCustomEventsStorage, mountCustomDaysWorkbench, saveCustomEventsStorage } from './modules/custom-days.js';
+import { mountGlobalEclipseMap } from './modules/eclipse-map.js';
+import { mountProfileDiffPanel } from './modules/profile-diff.js';
+import { attachSaaitShareCopyButton } from './modules/saait-card.js';
+import { mountTithiPlanner } from './modules/tithi-planner.js';
+import { mountVerificationLab } from './modules/verification-lab.js';
 import {
+  AD_MONTH_LABELS,
   adToBs,
   adToBsSourced,
   BS_MONTH_NAMES,
@@ -26,17 +34,23 @@ import {
   createCustomGlobalCity,
   decryptBackupPayload,
   encryptBackupPayload,
+  evaluateEclipseCountdown,
   evaluateSaaitChimeAlert,
   evaluateSpecialYogas,
   findBoundaryDays,
   findEclipsesInYear,
   findMuhurats,
+  findNearestGlobalCity,
+  findUpcomingEclipse,
   formatObserverTime,
   FROZEN_FORECAST_2084,
   generateCinaDossier,
+  generateEclipseIcs,
+  generateEclipsesCsv,
   generateEkadashiIcs,
   generateFestivalsIcs,
   generateGlobalSaaitIcs,
+  generateMonthPanchangCsv,
   generateRajpatraIcs,
   getBsYearEntry,
   getCombustionStatuses,
@@ -50,6 +64,8 @@ import {
   RASHI_NAMES,
   resolveAllMajorSaaitsForCity,
   resolveCityUtcOffsetHours,
+  resolveCustomEventsForAdDate,
+  resolveCustomEventsForBsYear,
   resolveEkadashisForYear,
   resolveFestivalsForYear,
   resolveGlobalSaaitForCity,
@@ -60,6 +76,7 @@ import {
   runAblationStudy,
   runHistoricalBenchmark,
   SAAIT_FESTIVAL_META,
+  sanitizeCustomEvents,
   scoreReferenceDatasets,
   searchGlobalCities,
   signedDiffDeg,
@@ -69,6 +86,7 @@ import {
   WORLD_LANDMASSES,
   VARA_NAMES,
   VERSION,
+  WEEKDAY_SHORT,
 } from './index.js';
 
 const state = {
@@ -101,6 +119,10 @@ const state = {
   selectedEclipseIndex: 0,
   lastEclipses: [],
   orbitAngles: { sun: null, moon: null, rahu: null, ketu: null },
+  orbitDateOffsetDays: 0,
+  orbitSpeed: 1,
+  orbitPlaying: false,
+  orbitTimer: null,
   lastTodayPanchang: null,
   pinnedOrbitKey: null,
   orbitCam: { zoom: 1, tx: 0, ty: 0 },
@@ -109,6 +131,11 @@ const state = {
   chimePreset: 'singing-bowl',
   chimeBrowserNotif: false,
   firedChimeKeys: new Set(),
+  eclipseAlertLeadMin: 60,
+  eclipseBrowserNotif: false,
+  firedEclipseKeys: new Set(),
+  lastCountdownEclipse: null,
+  orbitLastLongitudes: null,
   horoscopeChoice: 'rashi-0',
   horoscopeHorizon: 'daily',
   selectedTimelineIdx: 0,
@@ -128,6 +155,7 @@ const CHARTS_STORAGE_KEY = 'nmiti-saved-charts';
 const CITY_STORAGE_KEY = 'nmiti-city-id';
 const CUSTOM_CITIES_STORAGE_KEY = 'nmiti-custom-cities';
 const CHIME_STORAGE_KEY = 'nmiti-saait-chime';
+const ECLIPSE_ALERT_STORAGE_KEY = 'nmiti-eclipse-alert';
 const HOROSCOPE_CHOICE_KEY = 'nmiti-horoscope-choice';
 const HOROSCOPE_HORIZON_KEY = 'nmiti-horoscope-horizon';
 const LANG_STORAGE_KEY = 'nmiti-lang';
@@ -263,12 +291,13 @@ function getOrbitTooltipPayload(key) {
   }
 
   if (key === 'sun') {
+    const sunDegInSign = ((p.sunLongitude % 30) + 30) % 30;
     return {
       title: 'Sun (Surya)',
       ne: 'सूर्य',
       rows: [
         ['Longitude', `${p.sunLongitude.toFixed(3)}°`],
-        ['Rashi', `${p.sunRashi.name} ${p.sunRashi.degreeInSign.toFixed(2)}°`],
+        ['Rashi', `${p.sunRashi.name} ${sunDegInSign.toFixed(2)}°`],
         ['Ayana / Ritu', `${p.ayana} · ${p.ritu.name}`],
         ['Rise / Set', `${p.sunriseNpt} / ${p.sunsetNpt}`],
       ],
@@ -276,12 +305,13 @@ function getOrbitTooltipPayload(key) {
   }
 
   if (key === 'moon') {
+    const moonDegInSign = ((p.moonLongitude % 30) + 30) % 30;
     return {
       title: 'Moon (Chandra)',
       ne: 'चन्द्र',
       rows: [
         ['Longitude', `${p.moonLongitude.toFixed(3)}°`],
-        ['Rashi', `${p.moonRashi.name} ${p.moonRashi.degreeInSign.toFixed(2)}°`],
+        ['Rashi', `${p.moonRashi.name} ${moonDegInSign.toFixed(2)}°`],
         ['Nakshatra', `${p.nakshatra.value.name} · P${p.nakshatra.value.pada}`],
         ['Tithi', `${p.tithi.value.paksha} ${p.tithi.value.name}`],
         ['Ends (NPT)', `${p.tithi.value.endsAt} (${fmtGp(p.tithi.value.endsAtGhadiPala)})`],
@@ -645,7 +675,7 @@ function drawZodiacTicks() {
     txt.setAttribute('text-anchor', 'middle');
     txt.setAttribute('fill', 'var(--text-dim)');
     txt.setAttribute('font-size', '9');
-    txt.setAttribute('font-family', 'IBM Plex Mono, monospace');
+    txt.setAttribute('font-family', 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
     txt.setAttribute('class', 'orbit-tick-label');
     txt.setAttribute('tabindex', '0');
     txt.setAttribute('role', 'button');
@@ -656,8 +686,93 @@ function drawZodiacTicks() {
   }
 }
 
+function buildSweptArc(fromLon, toLon, radius) {
+  const diff = ((((toLon - fromLon) % 360) + 540) % 360) - 180;
+  if (Math.abs(diff) < 0.4) return '';
+  const startRad = ((fromLon - 90) * Math.PI) / 180;
+  const endRad = ((fromLon + diff - 90) * Math.PI) / 180;
+  const x1 = 130 + Math.cos(startRad) * radius;
+  const y1 = 110 + Math.sin(startRad) * radius;
+  const x2 = 130 + Math.cos(endRad) * radius;
+  const y2 = 110 + Math.sin(endRad) * radius;
+  const sweep = diff >= 0 ? 1 : 0;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${radius} ${radius} 0 0 ${sweep} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
+let orbitArcAnimId = null;
+let orbitTrailFadeId = null;
+
+function triggerMotionTrail(el, fromLon, toLon, radius) {
+  if (!el) return;
+  const d = buildSweptArc(fromLon, toLon, radius);
+  if (!d) {
+    el.classList.remove('is-sweeping');
+    el.setAttribute('opacity', '0');
+    return;
+  }
+  el.setAttribute('d', d);
+  el.classList.add('is-sweeping');
+  el.setAttribute('opacity', '0.88');
+}
+
+function animateElongationArc(fromSun, fromMoon, toSun, toMoon, durationMs) {
+  const arc = $('elongation-arc');
+  if (!arc) return;
+  if (orbitArcAnimId) {
+    cancelAnimationFrame(orbitArcAnimId);
+    orbitArcAnimId = null;
+  }
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced || fromSun === null || fromMoon === null || durationMs < 60) {
+    arc.setAttribute('d', buildElongationArc(toSun, toMoon, 44));
+    return;
+  }
+  const dSun = ((((toSun - fromSun) % 360) + 540) % 360) - 180;
+  const dMoon = ((((toMoon - fromMoon) % 360) + 540) % 360) - 180;
+  if (Math.abs(dSun) < 0.05 && Math.abs(dMoon) < 0.05) {
+    arc.setAttribute('d', buildElongationArc(toSun, toMoon, 44));
+    return;
+  }
+  const t0 = performance.now();
+  const frame = (now) => {
+    const rawT = Math.min(1, (now - t0) / durationMs);
+    const eased = 1 - Math.pow(1 - rawT, 3);
+    const curSun = (((fromSun + dSun * eased) % 360) + 360) % 360;
+    const curMoon = (((fromMoon + dMoon * eased) % 360) + 360) % 360;
+    arc.setAttribute('d', buildElongationArc(curSun, curMoon, 44));
+    if (rawT < 1) {
+      orbitArcAnimId = requestAnimationFrame(frame);
+    } else {
+      orbitArcAnimId = null;
+    }
+  };
+  orbitArcAnimId = requestAnimationFrame(frame);
+}
+
+function syncOrbitEpochClassification(bsYear) {
+  const svg = $('orbit-svg');
+  const tag = $('orbit-epoch-tag');
+  if (!svg || !tag) return;
+  const isNe = state.lang === 'ne';
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+  const curYear = state.todayNpt.bs.year;
+  const mode = bsYear < curYear ? 'is-historical' : bsYear >= 2084 ? 'is-forecast' : 'is-present';
+  for (const cls of ['is-historical', 'is-present', 'is-forecast']) {
+    svg.classList.toggle(cls, cls === mode);
+    tag.classList.toggle(cls, cls === mode);
+  }
+  if (mode === 'is-historical') {
+    tag.textContent = isNe ? `ऐतिहासिक · वि.सं. ${locDigits(bsYear)}` : `HISTORICAL · BS ${bsYear}`;
+  } else if (mode === 'is-forecast') {
+    tag.textContent = isNe ? `प्रक्षेपित २०८४+ · वि.सं. ${locDigits(bsYear)}` : `FORECAST 2084+ · BS ${bsYear}`;
+  } else {
+    tag.textContent = isNe ? `वर्तमान · गणना (${state.profile})` : `LIVE EPOCH · COMPUTED`;
+  }
+}
+
 function updateOrbit(sunLon, moonLon, rahuLon = 0, ketuLon = 180) {
   drawZodiacTicks();
+  const prevLon = state.orbitLastLongitudes;
   const sDeg = nextOrbitAngle('sun', sunLon);
   const mDeg = nextOrbitAngle('moon', moonLon);
   const rDeg = nextOrbitAngle('rahu', rahuLon);
@@ -672,8 +787,30 @@ function updateOrbit(sunLon, moonLon, rahuLon = 0, ketuLon = 180) {
   if (rahuArm) rahuArm.style.transform = `rotate(${rDeg.toFixed(2)}deg)`;
   if (ketuArm) ketuArm.style.transform = `rotate(${kDeg.toFixed(2)}deg)`;
 
-  const arc = $('elongation-arc');
-  if (arc) arc.setAttribute('d', buildElongationArc(sunLon, moonLon, 44));
+  const dur = state.orbitSpeed >= 4 ? 140 : state.orbitSpeed >= 2 ? 320 : 620;
+  animateElongationArc(
+    prevLon ? prevLon.sun : null,
+    prevLon ? prevLon.moon : null,
+    sunLon,
+    moonLon,
+    dur
+  );
+
+  if (prevLon) {
+    triggerMotionTrail($('sun-motion-trail'), prevLon.sun, sunLon, 82);
+    triggerMotionTrail($('moon-motion-trail'), prevLon.moon, moonLon, 56);
+    if (orbitTrailFadeId) clearTimeout(orbitTrailFadeId);
+    orbitTrailFadeId = setTimeout(() => {
+      ['sun-motion-trail', 'moon-motion-trail'].forEach((id) => {
+        const el = $(id);
+        if (el) {
+          el.classList.remove('is-sweeping');
+          el.setAttribute('opacity', '0');
+        }
+      });
+    }, Math.max(450, dur + 120));
+  }
+  state.orbitLastLongitudes = { sun: sunLon, moon: moonLon };
 
   const elong = (((moonLon - sunLon) % 360) + 360) % 360;
   $('orbit-sun').textContent = `Sun ${sunLon.toFixed(2)}°`;
@@ -823,12 +960,108 @@ function syncSelectedCity(cityId, rerender = true) {
   }
 
   if (rerender) renderCurrentView();
+  if (typeof updateEclipseCountdownWidget === 'function') updateEclipseCountdownWidget();
+}
+
+function addDaysToAd(ad, deltaDays) {
+  if (!deltaDays) return ad;
+  const d = new Date(Date.UTC(ad.year, ad.month - 1, ad.day + deltaDays));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+function syncOrbitTimelapseUi() {
+  const s = UI_STRINGS[state.lang];
+  const isNe = state.lang === 'ne';
+  const locDigits = (v) => (isNe ? toDevanagariDigits(v) : String(v));
+  const stage = $('orbit-stage');
+  if (stage) stage.setAttribute('data-orbit-speed', String(state.orbitSpeed));
+
+  document.querySelectorAll('[data-orbit-speed]').forEach((btn) => {
+    const active = Number(btn.dataset.orbitSpeed) === state.orbitSpeed;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const playBtn = $('orbit-play-btn');
+  const playLabel = $('orbit-play-label');
+  if (playBtn) {
+    playBtn.classList.toggle('is-active', state.orbitPlaying);
+    playBtn.setAttribute('aria-pressed', state.orbitPlaying ? 'true' : 'false');
+  }
+  if (playLabel) playLabel.textContent = state.orbitPlaying ? s.orbitPause : s.orbitPlay;
+  if (playBtn && playBtn.firstChild && playBtn.firstChild.nodeType === 3) {
+    playBtn.firstChild.textContent = state.orbitPlaying ? '❚❚ ' : '▶ ';
+  }
+
+  const badge = $('orbit-date-badge');
+  if (badge) {
+    if (state.orbitDateOffsetDays === 0) {
+      badge.classList.remove('is-visible');
+      badge.textContent = '';
+    } else {
+      const sign = state.orbitDateOffsetDays > 0 ? '+' : '';
+      const p = state.lastTodayPanchang;
+      const tithiTxt = p ? (isNe ? p.tithi.value.nameNe : p.tithi.value.name) : '';
+      badge.classList.add('is-visible');
+      badge.textContent = `${s.orbitPreviewTag} · ${sign}${locDigits(state.orbitDateOffsetDays)}d${tithiTxt ? ` · ${tithiTxt}` : ''}`;
+    }
+  }
+}
+
+function stepOrbitDate(deltaDays) {
+  state.orbitDateOffsetDays = Math.max(-22000, Math.min(22000, state.orbitDateOffsetDays + deltaDays));
+  renderToday();
+}
+
+function jumpOrbitToBs(targetBsYear, targetBsMonth = 1, targetBsDay = 1) {
+  stopOrbitPlayback();
+  const targetAd = bsToAd({ year: targetBsYear, month: targetBsMonth, day: targetBsDay }, state.profile);
+  const tUtc = Date.UTC(targetAd.year, targetAd.month - 1, targetAd.day);
+  const bUtc = Date.UTC(state.todayNpt.ad.year, state.todayNpt.ad.month - 1, state.todayNpt.ad.day);
+  const diffDays = Math.round((tUtc - bUtc) / 86_400_000);
+  state.orbitDateOffsetDays = Math.max(-22000, Math.min(22000, diffDays));
+  renderToday();
+}
+
+function stopOrbitPlayback() {
+  if (state.orbitTimer) {
+    clearInterval(state.orbitTimer);
+    state.orbitTimer = null;
+  }
+  state.orbitPlaying = false;
+  syncOrbitTimelapseUi();
+}
+
+function getOrbitIntervalMs(speed) {
+  if (speed <= 0.5) return 1650;
+  if (speed <= 1) return 900;
+  if (speed <= 2) return 420;
+  return 190;
+}
+
+function startOrbitPlayback() {
+  if (state.orbitTimer) clearInterval(state.orbitTimer);
+  state.orbitPlaying = true;
+  syncOrbitTimelapseUi();
+  state.orbitTimer = setInterval(() => {
+    if (state.view !== 'today') {
+      stopOrbitPlayback();
+      return;
+    }
+    stepOrbitDate(1);
+  }, getOrbitIntervalMs(state.orbitSpeed));
+}
+
+function toggleOrbitPlayback() {
+  if (state.orbitPlaying) stopOrbitPlayback();
+  else startOrbitPlayback();
 }
 
 function renderToday() {
   const city = getActiveCity();
-  const p = getDayPanchang(state.todayNpt.ad, state.profile, city);
-  state.inspectedAd = state.todayNpt.ad;
+  const activeAd = addDaysToAd(state.todayNpt.ad, state.orbitDateOffsetDays);
+  const p = getDayPanchang(activeAd, state.profile, city);
+  state.inspectedAd = activeAd;
   state.lastTodayPanchang = p;
 
   const offHours = resolveCityUtcOffsetHours(city, p.ad);
@@ -839,7 +1072,9 @@ function renderToday() {
   const isNe = state.lang === 'ne';
   const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
 
-  $('today-kicker').textContent = city.id === 'kathmandu' ? UI_STRINGS[state.lang].todayKicker : `${isNe ? 'आज' : 'Today'} · ${city.name} (${city.country})`;
+  const isLiveToday = state.orbitDateOffsetDays === 0;
+  const baseKicker = city.id === 'kathmandu' ? UI_STRINGS[state.lang].todayKicker : `${isNe ? 'आज' : 'Today'} · ${city.name} (${city.country})`;
+  $('today-kicker').textContent = isLiveToday ? baseKicker : `${UI_STRINGS[state.lang].orbitPreviewTag} · ${city.name} (${city.country})`;
   $('today-bs').textContent = isNe ? `${toDevanagariDigits(p.bs.year)} ${BS_MONTH_NAMES_NE[p.bs.month - 1]} ${toDevanagariDigits(p.bs.day)}` : fmtBsLong(p.bs);
   $('today-bs-ne').textContent = isNe ? fmtBsLong(p.bs) : fmtBsNe(p.bs);
   $('today-weekday').textContent = isNe ? `${p.vara.nameNe} · ${p.vara.name}` : `${p.vara.name} · ${p.vara.nameNe}`;
@@ -854,6 +1089,8 @@ function renderToday() {
   $('today-lunar-month').textContent = isNe ? (p.lunarMonth.value.nameNe || p.lunarMonth.value.name) : p.lunarMonth.value.name;
 
   updateOrbit(p.sunLongitude, p.moonLongitude, p.rahuLongitude, p.ketuLongitude);
+  syncOrbitEpochClassification(p.bs.year);
+  syncOrbitTimelapseUi();
   if (state.pinnedOrbitKey) {
     const anchor = $(`${state.pinnedOrbitKey}-hit`) || $(`orbit-${state.pinnedOrbitKey}`);
     showOrbitTooltip(state.pinnedOrbitKey, anchor, false);
@@ -959,14 +1196,61 @@ function renderToday() {
 
   renderDailyHoroscope(p, city);
 
+  const progressBox = $('today-progress-gauge');
+  if (progressBox) {
+    const nowJd = state.orbitDateOffsetDays === 0 ? Date.now() / 86400000 + 2440587.5 : p.sunriseJdUtc;
+    const prevAd = addDaysToAd(p.ad, -1);
+    const prevP = getDayPanchang(prevAd, state.profile, city);
+    const buildProgressCard = (title, endJd, prevEndJd, typicalSpanDays, isNeLabel) => {
+      const startJd = prevEndJd < p.sunriseJdUtc ? prevEndJd : endJd - typicalSpanDays;
+      const totalSpan = Math.max(0.25, endJd - startJd);
+      const frac = Math.max(0.02, Math.min(1, (nowJd - startJd) / totalSpan));
+      const pct = Math.round(frac * 100);
+      const remMin = Math.max(0, Math.round((endJd - nowJd) * 1440));
+      const remTxt = remMin > 0
+        ? `${Math.floor(remMin / 60)}h ${String(remMin % 60).padStart(2, '0')}m left`
+        : (isNeLabel ? 'संक्रमण नजिक' : 'Transitioned');
+      const card = document.createElement('div');
+      card.className = 'progress-card';
+      const head = document.createElement('div');
+      head.className = 'progress-head';
+      const lbl = document.createElement('span');
+      lbl.textContent = title;
+      const right = document.createElement('span');
+      right.className = 'mono';
+      right.style.color = 'var(--accent)';
+      right.textContent = `${locDigits(pct)}% · ${remTxt}`;
+      head.append(lbl, right);
+      const track = document.createElement('div');
+      track.className = 'progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'progress-fill';
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      card.append(head, track);
+      return card;
+    };
+    const prevTithiEnd = prevP.tithi.value.index === p.tithi.value.index ? p.tithi.value.endJdUtc - 0.984 : prevP.tithi.value.endJdUtc;
+    const prevNakEnd = prevP.nakshatra.value.index === p.nakshatra.value.index ? p.nakshatra.value.endJdUtc - 1.01 : prevP.nakshatra.value.endJdUtc;
+    progressBox.replaceChildren(
+      buildProgressCard(`${uiS.limbTithi}: ${p.tithi.value.name}`, p.tithi.value.endJdUtc, prevTithiEnd, 0.984, isNe),
+      buildProgressCard(`${uiS.limbNakshatra}: ${p.nakshatra.value.name}`, p.nakshatra.value.endJdUtc, prevNakEnd, 1.01, isNe)
+    );
+  }
+
   const civicStrip = $('today-civic-strip');
   const civicText = $('today-civic-text');
   if (civicStrip && civicText) {
     const todayAdStr = fmtDate(p.ad);
     const raj = getRajpatraHolidays(p.bs.year).filter((h) => h.ad && fmtDate(h.ad) === todayAdStr);
+    const customToday = resolveCustomEventsForAdDate(loadCustomEventsStorage(), p.ad, state.profile, city);
+    const customSuffix = customToday.length > 0 ? ` · Custom: ${customToday.map((c) => c.title).join(', ')}` : '';
     if (raj.length > 0) {
       civicStrip.style.borderLeft = '3px solid var(--err)';
-      civicText.textContent = `Rajpatra public holiday (${raj[0].category} · ${raj[0].tier}): ${raj[0].name} (${raj[0].nameNe})`;
+      civicText.textContent = `Rajpatra public holiday (${raj[0].category} · ${raj[0].tier}): ${raj[0].name} (${raj[0].nameNe})${customSuffix}`;
+    } else if (customToday.length > 0) {
+      civicStrip.style.borderLeft = '3px solid var(--ok)';
+      civicText.textContent = `Today's custom days (${customToday.length}): ${customToday.map((c) => `${c.title} (${c.ruleSummary})`).join(' · ')}`;
     } else {
       civicStrip.style.borderLeft = '1px solid var(--border)';
       civicText.textContent = `No fixed-date Rajpatra holiday archived for ${todayAdStr} (BS ${p.bs.year}; lunar festival blocks tracked separately).`;
@@ -1094,8 +1378,9 @@ function getBrowserNotifPermission() {
   return window.Notification.permission;
 }
 
-async function sendBrowserNotification(title, body, tag = 'nmiti-saait') {
-  if (!state.chimeBrowserNotif || getBrowserNotifPermission() !== 'granted') return false;
+async function sendBrowserNotification(title, body, tag = 'nmiti-saait', allowDirect = false) {
+  const allowed = allowDirect || state.chimeBrowserNotif;
+  if (!allowed || getBrowserNotifPermission() !== 'granted') return false;
   try {
     if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
       const reg = await Promise.race([
@@ -1509,7 +1794,7 @@ function renderTransitTimeline(periodFc, isNe) {
     lbl.setAttribute('text-anchor', 'end');
     lbl.setAttribute('fill', 'var(--text-dim)');
     lbl.setAttribute('font-size', '11.5');
-    lbl.setAttribute('font-family', 'IBM Plex Mono, monospace');
+    lbl.setAttribute('font-family', 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
     lbl.textContent = locDigits(val);
     svg.appendChild(lbl);
   }
@@ -1551,7 +1836,7 @@ function renderTransitTimeline(periodFc, isNe) {
       tx.setAttribute('text-anchor', i === 0 ? 'start' : i === series.length - 1 ? 'end' : 'middle');
       tx.setAttribute('fill', 'var(--text-dim)');
       tx.setAttribute('font-size', '11.5');
-      tx.setAttribute('font-family', 'IBM Plex Mono, monospace');
+      tx.setAttribute('font-family', 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
       tx.textContent = isNe ? locDigits(pt.shortLabelNe) : pt.shortLabel;
       svg.appendChild(tx);
     }
@@ -1869,13 +2154,19 @@ function renderDailyHoroscope(panchang = state.lastTodayPanchang, city = getActi
 }
 
 function renderMonthSelectors() {
+  const isNe = state.lang === 'ne';
   const sel = $('month-select');
   if (sel.options.length === 0) {
     BS_MONTH_NAMES.forEach((m, i) => {
       const opt = document.createElement('option');
       opt.value = String(i + 1);
-      opt.textContent = `${m} (${BS_MONTH_NAMES_NE[i]})`;
+      opt.textContent = isNe ? `${BS_MONTH_NAMES_NE[i]} (${m})` : `${m} (${BS_MONTH_NAMES_NE[i]})`;
       sel.appendChild(opt);
+    });
+  } else {
+    BS_MONTH_NAMES.forEach((m, i) => {
+      const opt = sel.options[i];
+      if (opt) opt.textContent = isNe ? `${BS_MONTH_NAMES_NE[i]} (${m})` : `${m} (${BS_MONTH_NAMES_NE[i]})`;
     });
   }
   sel.value = String(state.monthIndex);
@@ -1883,6 +2174,9 @@ function renderMonthSelectors() {
 }
 
 function renderMonth() {
+  const isNe = state.lang === 'ne';
+  const s = UI_STRINGS[state.lang];
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
   renderMonthSelectors();
   const y = Math.min(2199, Math.max(1901, state.monthYear));
   const m = state.monthIndex;
@@ -1891,12 +2185,14 @@ function renderMonth() {
   const firstAd = bsToAd({ year: y, month: m, day: 1 }, state.profile);
   const firstDow = weekdayIndex(firstAd);
 
-  $('month-summary').textContent = `${BS_MONTH_NAMES[m - 1]} ${y} BS · ${len} days · ${entry.totalDays} days in year · ${state.profile}`;
+  $('month-summary').textContent = isNe
+    ? `${BS_MONTH_NAMES_NE[m - 1]} ${locDigits(y)} वि.सं. · ${locDigits(len)} ${s.daysUnit} · ${locDigits(entry.totalDays)} ${s.daysInYear} · ${state.profile}`
+    : `${BS_MONTH_NAMES[m - 1]} ${y} BS · ${len} ${s.daysUnit} · ${entry.totalDays} ${s.daysInYear} · ${state.profile}`;
 
   const grid = $('cal-grid');
   grid.innerHTML = '';
 
-  const dows = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dows = WEEKDAY_SHORT[state.lang];
   for (const d of dows) {
     const h = document.createElement('div');
     h.className = 'cal-dow';
@@ -1924,6 +2220,17 @@ function renderMonth() {
     // Festival resolver optional for out-of-window historical years
   }
 
+  const customByAd = new Map();
+  try {
+    for (const c of resolveCustomEventsForBsYear(loadCustomEventsStorage(), y, state.profile, getActiveCity())) {
+      const list = customByAd.get(c.adIso) || [];
+      list.push(c);
+      customByAd.set(c.adIso, list);
+    }
+  } catch {
+    // Out-of-window fallback
+  }
+
   const isProjectedYear = y >= 2084;
   const todayStr = fmtDate(state.todayNpt.ad);
   for (let day = 1; day <= len; day++) {
@@ -1933,6 +2240,7 @@ function renderMonth() {
     const p = getDayPanchang(ad, state.profile);
     const civic = holsByAd.get(adStr);
     const fest = festsByAd.get(adStr);
+    const customList = customByAd.get(adStr) || [];
 
     const btn = document.createElement('button');
     btn.className = 'cal-cell';
@@ -1940,41 +2248,58 @@ function renderMonth() {
     if (adStr === todayStr) btn.classList.add('is-today');
     if (civic) btn.classList.add('is-rajpatra');
     if (fest) btn.classList.add('is-computed-fest');
+    if (customList.length > 0) btn.classList.add('is-custom-day');
     if (isProjectedYear) btn.classList.add('is-projected');
 
-    const ariaExtra = [civic ? `Rajpatra: ${civic.name}` : '', fest ? `Festival: ${fest.name}` : ''].filter(Boolean).join(', ');
+    const ariaExtra = [
+      civic ? `Rajpatra: ${civic.name}` : '',
+      fest ? `Festival: ${fest.name}` : '',
+      customList.length > 0 ? `Custom: ${customList.map((c) => c.title).join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
     btn.setAttribute(
       'aria-label',
-      `${BS_MONTH_NAMES[m - 1]} ${day}, ${y} BS (${adStr} AD), ${p.tithi.value.name}${ariaExtra ? `, ${ariaExtra}` : ''}`
+      isNe
+        ? `${BS_MONTH_NAMES_NE[m - 1]} ${locDigits(day)}, ${locDigits(y)} वि.सं. (${locDigits(adStr)} ई.सं.), ${p.tithi.value.nameNe}${ariaExtra ? `, ${ariaExtra}` : ''}`
+        : `${BS_MONTH_NAMES[m - 1]} ${day}, ${y} BS (${adStr} AD), ${p.tithi.value.name}${ariaExtra ? `, ${ariaExtra}` : ''}`
     );
 
     const top = document.createElement('div');
     top.className = 'cal-top';
     const bsSpan = document.createElement('span');
     bsSpan.className = 'cal-bs';
-    bsSpan.textContent = String(day);
+    bsSpan.textContent = locDigits(day);
     const adSpan = document.createElement('span');
     adSpan.className = 'cal-ad';
-    adSpan.textContent = String(ad.day);
+    adSpan.textContent = locDigits(ad.day);
     top.append(bsSpan, adSpan);
     btn.appendChild(top);
 
     const tithiEl = document.createElement('div');
     tithiEl.className = 'cal-tithi';
-    tithiEl.textContent = `${p.tithi.value.paksha[0]}·${p.tithi.value.name}`;
+    tithiEl.textContent = isNe
+      ? `${p.tithi.value.pakshaNe}·${p.tithi.value.nameNe}`
+      : `${p.tithi.value.paksha[0]}·${p.tithi.value.name}`;
     btn.appendChild(tithiEl);
 
     if (civic) {
       const cTag = document.createElement('div');
       cTag.className = 'cal-tag civic';
-      cTag.textContent = civic.name;
+      cTag.textContent = isNe && civic.nameNe ? civic.nameNe : civic.name;
       btn.appendChild(cTag);
     }
     if (fest && (!civic || fest.name !== civic.name)) {
       const fTag = document.createElement('div');
       fTag.className = 'cal-tag fest';
-      fTag.textContent = fest.name;
+      fTag.textContent = isNe && fest.nameNe ? fest.nameNe : fest.name;
       btn.appendChild(fTag);
+    }
+    for (const ce of customList.slice(0, 2)) {
+      const cuTag = document.createElement('div');
+      cuTag.className = 'cal-tag custom';
+      cuTag.textContent = isNe && ce.titleNe ? ce.titleNe : ce.title;
+      btn.appendChild(cuTag);
     }
 
     btn.addEventListener('click', () => openDrawer(ad));
@@ -1988,50 +2313,154 @@ function renderMonth() {
     grid.appendChild(e);
   }
 
-  $('sankranti-year').textContent = String(y);
+  $('sankranti-year').textContent = locDigits(y);
   const tbody = $('sankranti-tbody');
   tbody.innerHTML = '';
   for (let i = 0; i < 12; i++) {
     const sk = entry.sankrantis[i];
     const tr = document.createElement('tr');
     const tdMonth = document.createElement('td');
-    tdMonth.textContent = BS_MONTH_NAMES[i];
+    tdMonth.textContent = isNe ? BS_MONTH_NAMES_NE[i] : BS_MONTH_NAMES[i];
     const tdLon = document.createElement('td');
     tdLon.className = 'mono';
-    tdLon.textContent = `${sk.longitudeDeg}°`;
+    tdLon.textContent = `${locDigits(sk.longitudeDeg)}°`;
     const tdCross = document.createElement('td');
     tdCross.className = 'mono';
-    tdCross.textContent = `${fmtDate(sk.nptDate)} ${sk.nptTime}`;
+    tdCross.textContent = locDigits(`${fmtDate(sk.nptDate)} ${sk.nptTime}`);
     const tdAdj = document.createElement('td');
     tdAdj.className = 'mono';
-    tdAdj.textContent = fmtDate(sk.adjustedDay);
+    tdAdj.textContent = locDigits(fmtDate(sk.adjustedDay));
     const tdLen = document.createElement('td');
     tdLen.className = 'mono';
-    tdLen.textContent = `${entry.monthLengths[i]} d`;
+    tdLen.textContent = `${locDigits(entry.monthLengths[i])} ${isNe ? s.daysUnit : 'd'}`;
     const tdRule = document.createElement('td');
     tdRule.style.color = 'var(--text-muted)';
     tdRule.textContent = sk.ruleApplied;
     tr.append(tdMonth, tdLon, tdCross, tdAdj, tdLen, tdRule);
     tbody.appendChild(tr);
   }
+  renderMonthHighlightsPanel(y, m);
+}
+
+function renderMonthHighlightsPanel(bsYear, bsMonth) {
+  const panel = $('month-highlights-panel');
+  if (!panel) return;
+  const isNe = state.lang === 'ne';
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+  const data = buildBhittepatroMonthData(bsYear, bsMonth, state.profile, getActiveCity(), loadCustomEventsStorage());
+
+  const makeCol = (heading, items, emptyText) => {
+    const col = document.createElement('div');
+    const head = document.createElement('div');
+    head.className = 'mh-col-head';
+    head.textContent = heading;
+    col.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'mh-list';
+    if (items.length === 0) {
+      const note = document.createElement('div');
+      note.style.fontSize = '12px';
+      note.style.color = 'var(--text-muted)';
+      note.textContent = emptyText;
+      list.appendChild(note);
+    } else {
+      for (const item of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mh-item';
+        const lbl = document.createElement('span');
+        lbl.textContent = item.label;
+        const dt = document.createElement('span');
+        dt.className = 'mh-item-date';
+        dt.textContent = item.dateText;
+        btn.append(lbl, dt);
+        btn.addEventListener('click', () => openDrawer(item.ad));
+        list.appendChild(btn);
+      }
+    }
+    col.appendChild(list);
+    return col;
+  };
+
+  const festItems = data.highlights.festivals.slice(0, 7).map((f) => ({
+    ad: f.ad,
+    label: isNe && f.nameNe ? f.nameNe : f.name,
+    dateText: `${locDigits(f.day)} · ${fmtDate(f.ad).slice(5)}`,
+  }));
+
+  const lunarItems = [
+    ...data.highlights.ekadashis.map((e) => ({
+      ad: e.ad,
+      label: e.name,
+      dateText: `${locDigits(e.day)} · ${fmtDate(e.ad).slice(5)}`,
+    })),
+    ...data.highlights.lunarMilestones.map((l) => ({
+      ad: l.ad,
+      label: isNe ? `${l.nameNe} (${locDigits(l.tithiEnd)})` : `${l.kind} (ends ${l.tithiEnd})`,
+      dateText: `${locDigits(l.day)} · ${fmtDate(l.ad).slice(5)}`,
+    })),
+  ].slice(0, 7);
+
+  const yogaAndCustom = [
+    ...data.highlights.customDays.map((cu) => ({
+      ad: cu.ad,
+      label: `★ ${cu.title}`,
+      dateText: `${locDigits(cu.day)} · Custom`,
+    })),
+    ...data.highlights.auspiciousYogas.slice(0, 6).map((yg) => ({
+      ad: yg.ad,
+      label: yg.yogas.join(' + '),
+      dateText: `${locDigits(yg.day)} · ${fmtDate(yg.ad).slice(5)}`,
+    })),
+  ].slice(0, 7);
+
+  panel.replaceChildren(
+    makeCol(
+      isNe ? 'प्रमुख पर्व तथा बिदा' : 'Festivals & Public Holidays',
+      festItems,
+      isNe ? 'यस महिनामा सूचीकृत पर्व छैन।' : 'No major listed festivals this month.'
+    ),
+    makeCol(
+      isNe ? `एकादशी र पूर्णिमा · संक्रान्ति ${data.sankrantiNpt}` : `Ekadashi & Lunar · Sankranti ${data.sankrantiNpt}`,
+      lunarItems,
+      isNe ? 'प्रमुख तिथि विवरण उपलब्ध छैन।' : 'No Ekadashi or Purnima entries.'
+    ),
+    makeCol(
+      isNe ? 'शुभ योग र व्यक्तिगत दिन' : 'Auspicious Yogas & Custom Days',
+      yogaAndCustom,
+      isNe ? 'विशेष योग/व्यक्तिगत दिन छैन।' : 'No Sarvartha/Amrit Siddhi hits.'
+    )
+  );
 }
 
 function populateConvMonths() {
+  const isNe = state.lang === 'ne';
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
   const sel = $('conv-month');
+  const prevVal = sel.value;
   sel.innerHTML = '';
   const names =
     state.convDir === 'bs-to-ad'
-      ? BS_MONTH_NAMES
-      : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      ? isNe
+        ? BS_MONTH_NAMES_NE
+        : BS_MONTH_NAMES
+      : AD_MONTH_LABELS[state.lang];
   names.forEach((n, i) => {
     const opt = document.createElement('option');
     opt.value = String(i + 1);
-    opt.textContent = `${i + 1} · ${n}`;
+    opt.textContent = `${locDigits(i + 1)} · ${n}`;
     sel.appendChild(opt);
   });
+  if (prevVal && Number(prevVal) >= 1 && Number(prevVal) <= 12) {
+    sel.value = prevVal;
+  }
 }
 
 function runConvert() {
+  const isNe = state.lang === 'ne';
+  const s = UI_STRINGS[state.lang];
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
   const y = parseInt($('conv-year').value, 10);
   const m = parseInt($('conv-month').value, 10);
   const d = parseInt($('conv-day').value, 10);
@@ -2057,21 +2486,27 @@ function runConvert() {
     const same = fmtDate(out) === fmtDate(altOut);
 
     $('conv-result-kicker').textContent =
-      state.convDir === 'bs-to-ad' ? 'Gregorian (AD) result' : 'Bikram Sambat (BS) result';
+      state.convDir === 'bs-to-ad' ? s.convResultAd : s.convResultBs;
     $('conv-result-date').textContent =
       state.convDir === 'bs-to-ad'
-        ? `${fmtDate(out)} AD`
-        : `${BS_MONTH_NAMES[out.month - 1]} ${out.day}, ${out.year} BS`;
-    $('conv-result-weekday').textContent = `${w.name} · ${w.nameNe}`;
+        ? `${locDigits(fmtDate(out))} ${isNe ? 'ई.सं.' : 'AD'}`
+        : isNe
+          ? `${BS_MONTH_NAMES_NE[out.month - 1]} ${locDigits(out.day)}, ${locDigits(out.year)} वि.सं.`
+          : `${BS_MONTH_NAMES[out.month - 1]} ${out.day}, ${out.year} BS`;
+    $('conv-result-weekday').textContent = isNe
+      ? `${w.nameNe} · ${w.name}`
+      : `${w.name} · ${w.nameNe}`;
     $('conv-result-status').textContent = `${sourced.status} · ${sourced.profile}`;
 
     const rows = [
-      ['Confidence', `${Math.round(sourced.confidence * 100)}%`],
-      ['Rule', sourced.rule],
-      ['Source', sourced.source],
+      [s.convConfidence, `${locDigits(Math.round(sourced.confidence * 100))}%`],
+      [s.convRule, sourced.rule],
+      [s.convSource, sourced.source],
       [
-        `Compare (${altProfile})`,
-        same ? `Matches (${fmtDate(altOut)})` : `Differs: ${fmtDate(altOut)}`,
+        `${s.convCompare} (${altProfile})`,
+        same
+          ? `${s.convMatches} (${locDigits(fmtDate(altOut))})`
+          : `${s.convDiffers}: ${locDigits(fmtDate(altOut))}`,
       ],
     ];
     const provEl = $('conv-provenance');
@@ -2090,7 +2525,7 @@ function runConvert() {
     }
     state.inspectedAd = adForWeekday;
   } catch (err) {
-    errEl.textContent = err instanceof Error ? err.message : 'Invalid date';
+    errEl.textContent = err instanceof Error ? err.message : s.convInvalid;
   }
 }
 
@@ -2204,7 +2639,7 @@ function renderSaaitWorldMap(matrix, filteredIds, selectedCityId) {
         fill: isSel ? 'var(--text)' : 'var(--text-muted)',
         'font-size': isSel ? 9.5 : 8,
         'font-weight': isSel ? '700' : '500',
-        'font-family': 'Plus Jakarta Sans, system-ui, sans-serif',
+        'font-family': 'system-ui, -apple-system, Segoe UI, Noto Sans Devanagari, sans-serif',
       }, label, g);
     }
 
@@ -2506,30 +2941,38 @@ function renderFestivals() {
     return;
   }
 
-  addHead(['Festival', 'BS date', 'AD date', 'Tithi', 'Region', 'Observance', 'Rule citation']);
+  const isNe = state.lang === 'ne';
+  const s = UI_STRINGS[state.lang];
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+  const fmtBs = (d) =>
+    isNe
+      ? `${BS_MONTH_NAMES_NE[d.month - 1]} ${locDigits(d.day)}, ${locDigits(d.year)}`
+      : `${BS_MONTH_NAMES[d.month - 1]} ${d.day}, ${d.year}`;
+
+  addHead([s.thFestival, s.thBsDate, s.thAdDate, s.thTithi, s.thRegion, s.thObservance, s.thRuleCitation]);
   const fests = resolveFestivalsForYear(state.festYear, state.profile, obs);
   const majorBtn = document.querySelector('[data-fest-mode="major"]');
-  if (majorBtn) majorBtn.textContent = `Major (${fests.length})`;
+  if (majorBtn) majorBtn.textContent = `${s.festMajor} (${locDigits(fests.length)})`;
   for (const f of fests) {
     const tr = document.createElement('tr');
     tr.style.cursor = 'pointer';
 
     const tdName = document.createElement('td');
     const st = document.createElement('strong');
-    st.textContent = f.name;
+    st.textContent = isNe ? f.nameNe : f.name;
     const ne = document.createElement('div');
     ne.style.fontSize = '12px';
     ne.style.color = 'var(--text-muted)';
-    ne.textContent = f.nameNe;
+    ne.textContent = isNe ? f.name : f.nameNe;
     tdName.append(st, ne);
 
     const tdBs = document.createElement('td');
     tdBs.className = 'mono';
-    tdBs.textContent = `${BS_MONTH_NAMES[f.bs.month - 1]} ${f.bs.day}, ${f.bs.year}`;
+    tdBs.textContent = fmtBs(f.bs);
 
     const tdAd = document.createElement('td');
     tdAd.className = 'mono';
-    tdAd.textContent = fmtDate(f.ad);
+    tdAd.textContent = locDigits(fmtDate(f.ad));
 
     const tdT = document.createElement('td');
     tdT.textContent = f.tithiName;
@@ -2551,6 +2994,10 @@ function renderFestivals() {
 }
 
 function renderAccuracy() {
+  const isNe = state.lang === 'ne';
+  const s = UI_STRINGS[state.lang];
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+
   const gBody = $('golden-tbody');
   gBody.innerHTML = '';
   for (const a of GOLDEN_ANCHORS) {
@@ -2563,24 +3010,24 @@ function renderAccuracy() {
     subBs.className = 'mono';
     subBs.style.fontSize = '11px';
     subBs.style.color = 'var(--text-dim)';
-    subBs.textContent = `BS ${fmtDate(a.bs)}`;
+    subBs.textContent = `${isNe ? 'वि.सं.' : 'BS'} ${locDigits(fmtDate(a.bs))}`;
     tdNote.appendChild(subBs);
 
     const tdExp = document.createElement('td');
     tdExp.className = 'mono';
-    tdExp.textContent = fmtDate(a.ad);
+    tdExp.textContent = locDigits(fmtDate(a.ad));
 
     const tdGot = document.createElement('td');
     tdGot.className = 'mono';
-    tdGot.textContent = fmtDate(got);
+    tdGot.textContent = locDigits(fmtDate(got));
 
     const tdRes = document.createElement('td');
     tdRes.className = pass ? 'status-ok' : 'status-err';
-    tdRes.textContent = pass ? 'Pass' : 'Diff';
+    tdRes.textContent = pass ? s.statusPass : s.statusDiff;
 
     const tdStatus = document.createElement('td');
     tdStatus.style.color = 'var(--text-muted)';
-    tdStatus.textContent = a.verified ? 'Verified' : 'Reference cross-check';
+    tdStatus.textContent = a.verified ? s.statusVerified : s.statusRefCheck;
 
     tr.append(tdNote, tdExp, tdGot, tdRes, tdStatus);
     gBody.appendChild(tr);
@@ -2599,21 +3046,26 @@ function renderAccuracy() {
     box.className = `f-box${ok ? '' : ' diff'}`;
     const fm = document.createElement('div');
     fm.className = 'f-m';
-    fm.textContent = BS_MONTH_NAMES[i].slice(0, 3);
+    fm.textContent = isNe ? BS_MONTH_NAMES_NE[i] : BS_MONTH_NAMES[i].slice(0, 3);
     const fv = document.createElement('div');
     fv.className = 'f-v';
-    fv.textContent = String(got);
+    fv.textContent = locDigits(got);
     const fref = document.createElement('div');
     fref.className = 'f-ref';
-    fref.textContent = ok ? 'match' : `ref:${ref}`;
+    fref.textContent = ok ? s.matchLabel : `${isNe ? 'सन्दर्भ' : 'ref'}:${locDigits(ref)}`;
     box.append(fm, fv, fref);
     strip.appendChild(box);
   }
   const ashadh1 = bsToAd({ year: 2084, month: 3, day: 1 }, 'Surya-Nepal');
   const b2085 = getBsYearEntry(2085, 'Surya-Nepal').sankrantis[0];
-  $('forecast-summary').textContent = `${matches}/12 months match · Ashadh 1: ${fmtDate(ashadh1)}`;
-  $('forecast-note').textContent =
-    matches === 12
+  $('forecast-summary').textContent = isNe
+    ? `${locDigits(matches)}/${locDigits(12)} महिना मिल्यो · असार १: ${locDigits(fmtDate(ashadh1))}`
+    : `${matches}/12 months match · Ashadh 1: ${fmtDate(ashadh1)}`;
+  $('forecast-note').textContent = isNe
+    ? matches === 12
+      ? `वि.सं. २०८४ को आधारभूत अनुमानसँग १२/१२ महिना पूर्ण मिल्यो। २०८५ मेष सङ्क्रान्ति: ${locDigits(fmtDate(b2085.nptDate))} ${locDigits(b2085.nptTime)} NPT।`
+      : `${locDigits(matches)}/१२ महिना मिल्यो। ${locDigits(12 - matches)} महिना फरक छन्; २०८५ मेष सङ्क्रान्ति: ${locDigits(fmtDate(b2085.nptDate))} ${locDigits(b2085.nptTime)} NPT।`
+    : matches === 12
       ? `Exact 12/12 match with the frozen BS 2084 baseline forecast. Mesha Sankranti 2085 lands at ${fmtDate(b2085.nptDate)} ${b2085.nptTime} NPT.`
       : `${matches}/12 months match. ${12 - matches} month(s) differ; Mesha Sankranti 2085 lands at ${fmtDate(b2085.nptDate)} ${b2085.nptTime} NPT.`;
 
@@ -2622,28 +3074,28 @@ function renderAccuracy() {
     refBody.innerHTML = '';
     const { fullYears, partialQuarters } = scoreReferenceDatasets();
     const allScores = [...fullYears, ...partialQuarters];
-    for (const s of allScores) {
+    for (const sc of allScores) {
       const tr = document.createElement('tr');
       const tdYear = document.createElement('td');
       tdYear.className = 'mono';
-      tdYear.textContent = `BS ${s.bsYear}${s.totalMonths === 3 ? ' (Q1)' : ''}`;
+      tdYear.textContent = `${isNe ? 'वि.सं.' : 'BS'} ${locDigits(sc.bsYear)}${sc.totalMonths === 3 ? ' (Q1)' : ''}`;
 
       const tdTier = document.createElement('td');
       tdTier.style.color = 'var(--text-muted)';
-      tdTier.textContent = s.tier;
+      tdTier.textContent = sc.tier;
 
       const tdMatch = document.createElement('td');
-      const perfect = s.matchedMonths === s.totalMonths;
+      const perfect = sc.matchedMonths === sc.totalMonths;
       tdMatch.className = `mono ${perfect ? 'status-ok' : 'status-warn'}`;
-      tdMatch.textContent = `${s.matchedMonths}/${s.totalMonths}`;
+      tdMatch.textContent = `${locDigits(sc.matchedMonths)}/${locDigits(sc.totalMonths)}`;
 
       const tdSrc = document.createElement('td');
       tdSrc.style.color = 'var(--text-muted)';
-      if (s.diffs.length === 0) {
-        tdSrc.textContent = `${s.source} · Exact match`;
+      if (sc.diffs.length === 0) {
+        tdSrc.textContent = `${sc.source} · ${isNe ? 'पूर्ण मिलान' : 'Exact match'}`;
       } else {
-        const diffText = s.diffs.map((d) => `${d.month}: ${d.engine} vs ${d.reference}`).join(', ');
-        tdSrc.textContent = `${s.source} · Diff: ${diffText}`;
+        const diffText = sc.diffs.map((d) => `${d.month}: ${locDigits(d.engine)} vs ${locDigits(d.reference)}`).join(', ');
+        tdSrc.textContent = `${sc.source} · ${s.statusDiff}: ${diffText}`;
       }
 
       tr.append(tdYear, tdTier, tdMatch, tdSrc);
@@ -2740,6 +3192,7 @@ function openDrawer(ad) {
   const ns = p.nepalSambat.value;
   const kshayaText = p.tithi.value.kshayaTithiIndices.length > 0 ? p.tithi.value.kshayaTithiIndices.join(', ') : 'None';
 
+  const customHits = resolveCustomEventsForAdDate(loadCustomEventsStorage(), ad, state.profile, getActiveCity());
   const kv = [
     ['Engine version', `v${VERSION}`],
     ['Profile', p.profile],
@@ -2759,6 +3212,7 @@ function openDrawer(ad) {
     ['Yamaganda / Gulika', `${p.muhurta.yamaganda.startNpt}–${p.muhurta.yamaganda.endNpt} / ${p.muhurta.gulikaKaal.startNpt}–${p.muhurta.gulikaKaal.endNpt}`],
     ['Tithi rule', p.tithi.rule],
     ['Lunar month', `${p.lunarMonth.value.name} (${p.lunarMonth.value.isAdhik ? 'Adhik' : 'Regular'})`],
+    ['Custom Days', customHits.length > 0 ? customHits.map((c) => `${c.title} (${c.ruleSummary})`).join(' · ') : 'None on this date'],
     ['Source', p.tithi.source],
     ['Confidence', `${Math.round(p.tithi.confidence * 100)}%`],
     ['Profile comparison', p.profileNote || '—'],
@@ -3192,20 +3646,20 @@ function renderKundaliSvg(lagnaIdx, bySign, style = 'north') {
         stroke: isAsc ? 'var(--accent)' : 'var(--border-strong)',
         'stroke-width': isAsc ? 1.5 : 1,
       });
-      add('text', { x: x + 6, y: y + 14, fill: 'var(--text-dim)', 'font-size': 9.5, 'font-family': 'IBM Plex Mono, monospace' }, `${rIdx + 1}·${rShort[rIdx]}`);
+      add('text', { x: x + 6, y: y + 14, fill: 'var(--text-dim)', 'font-size': 9.5, 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, `${rIdx + 1}·${rShort[rIdx]}`);
       if (isAsc) {
-        add('text', { x: x + cell - 6, y: y + 14, 'text-anchor': 'end', fill: 'var(--accent)', 'font-size': 9.5, 'font-weight': '700', 'font-family': 'IBM Plex Mono, monospace' }, 'ASC');
+        add('text', { x: x + cell - 6, y: y + 14, 'text-anchor': 'end', fill: 'var(--accent)', 'font-size': 9.5, 'font-weight': '700', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, 'ASC');
       }
       const occ = bySign[rIdx] || [];
       if (occ.length > 0) {
-        add('text', { x: x + cell / 2, y: y + 43, 'text-anchor': 'middle', fill: 'var(--text)', 'font-size': 10.5, 'font-weight': '600', 'font-family': 'IBM Plex Mono, monospace' }, occ.slice(0, 3).join(' '));
+        add('text', { x: x + cell / 2, y: y + 43, 'text-anchor': 'middle', fill: 'var(--text)', 'font-size': 10.5, 'font-weight': '600', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, occ.slice(0, 3).join(' '));
         if (occ.length > 3) {
-          add('text', { x: x + cell / 2, y: y + 58, 'text-anchor': 'middle', fill: 'var(--text)', 'font-size': 10.5, 'font-weight': '600', 'font-family': 'IBM Plex Mono, monospace' }, occ.slice(3).join(' '));
+          add('text', { x: x + cell / 2, y: y + 58, 'text-anchor': 'middle', fill: 'var(--text)', 'font-size': 10.5, 'font-weight': '600', 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, occ.slice(3).join(' '));
         }
       }
     }
     add('text', { x: 160, y: 155, 'text-anchor': 'middle', fill: 'var(--text-muted)', 'font-size': 12, 'font-weight': '600' }, 'चिना · Kundali');
-    add('text', { x: 160, y: 173, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 10, 'font-family': 'IBM Plex Mono, monospace' }, state.profile);
+    add('text', { x: 160, y: 173, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 10, 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, state.profile);
     return;
   }
 
@@ -3232,7 +3686,7 @@ function renderKundaliSvg(lagnaIdx, bySign, style = 'north') {
       'text-anchor': 'middle',
       fill: 'var(--text-dim)',
       'font-size': '10',
-      'font-family': 'IBM Plex Mono, monospace',
+      'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
     }, `${rIdx + 1}`);
     if (h === 0) {
       add('text', {
@@ -3242,7 +3696,7 @@ function renderKundaliSvg(lagnaIdx, bySign, style = 'north') {
         fill: 'var(--accent)',
         'font-size': '10',
         'font-weight': '600',
-        'font-family': 'IBM Plex Mono, monospace',
+        'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       }, 'ASC');
     }
     if (occupants.length > 0) {
@@ -3253,7 +3707,7 @@ function renderKundaliSvg(lagnaIdx, bySign, style = 'north') {
         fill: 'var(--text)',
         'font-size': '11',
         'font-weight': '600',
-        'font-family': 'IBM Plex Mono, monospace',
+        'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       }, occupants.join(' '));
     }
   }
@@ -3317,12 +3771,12 @@ function renderNepalEclipseMap(eclipses) {
   for (const lat of [27, 28, 29, 30]) {
     const [, y] = proj(80, lat);
     mk('line', { x1: 22, y1: y.toFixed(1), x2: 518, y2: y.toFixed(1), stroke: 'var(--border)', 'stroke-width': 0.8, 'stroke-dasharray': '2 4' });
-    mk('text', { x: 6, y: (y + 3).toFixed(1), fill: 'var(--text-dim)', 'font-size': 8.5, 'font-family': 'IBM Plex Mono, monospace' }, `${lat}°`);
+    mk('text', { x: 6, y: (y + 3).toFixed(1), fill: 'var(--text-dim)', 'font-size': 8.5, 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, `${lat}°`);
   }
   for (const lon of [81, 83, 85, 87]) {
     const [x] = proj(lon, 26.1);
     mk('line', { x1: x.toFixed(1), y1: 18, x2: x.toFixed(1), y2: 224, stroke: 'var(--border)', 'stroke-width': 0.8, 'stroke-dasharray': '2 4' });
-    mk('text', { x: x.toFixed(1), y: 237, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 8.5, 'font-family': 'IBM Plex Mono, monospace' }, `${lon}°E`);
+    mk('text', { x: x.toFixed(1), y: 237, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 8.5, 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }, `${lon}°E`);
   }
 
   // Country fill
@@ -3389,7 +3843,7 @@ function renderNepalEclipseMap(eclipses) {
         fill: active ? 'var(--accent)' : 'var(--text-muted)',
         'font-size': active ? 9.5 : 8,
         'font-weight': active ? '600' : '500',
-        'font-family': 'Plus Jakarta Sans, system-ui, sans-serif',
+        'font-family': 'system-ui, -apple-system, Segoe UI, Noto Sans Devanagari, sans-serif',
       }, shortName, g);
     }
 
@@ -3657,6 +4111,15 @@ function renderCinaDossierPanel(dossier) {
   if ($('cina-dossier-meta')) {
     $('cina-dossier-meta').textContent =
       `BS ${fmtDate(dossier.bs)} · AD ${fmtDate(dossier.ad)} (${dossier.weekday.name}) · ${dossier.birthTimeLocal} ${dossier.city.tzLabel} · ${fmtGp(dossier.ghadiPalaFromSunrise)}`;
+  }
+  if ($('cina-print-subtitle')) {
+    $('cina-print-subtitle').textContent = `${dossier.personName} · ${dossier.city.name} (${dossier.city.country}) · ${state.profile}`;
+  }
+  if ($('cina-print-stamp')) {
+    $('cina-print-stamp').textContent = `BS ${fmtDate(dossier.bs)} · AD ${fmtDate(dossier.ad)} · ${dossier.birthTimeLocal} ${dossier.city.tzLabel}`;
+  }
+  if ($('cina-print-generated')) {
+    $('cina-print-generated').textContent = `${UI_STRINGS[state.lang].cinaPrintGenerated}: ${fmtDate(state.todayNpt.ad)} (${state.profile})`;
   }
 
   // Personal Daily Transit & Tara Bala Banner
@@ -3948,12 +4411,32 @@ function applySkyFocus(focus = state.skyFocus) {
   }
 }
 
+function getRibbonStatusText() {
+  const s = UI_STRINGS[state.lang];
+  if (state.profile === 'Surya-Nepal') return s.ribbonStatusSurya;
+  if (state.profile === 'Ketaki-Nepal') return s.ribbonStatusKetaki;
+  return s.ribbonStatusDrik;
+}
+
 function applyLocale() {
   const s = UI_STRINGS[state.lang];
   const setText = (sel, txt) => {
     const el = document.querySelector(sel);
     if (el && txt) el.textContent = txt;
   };
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.getAttribute('data-i18n');
+    if (key && s[key]) el.textContent = s[key];
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-placeholder');
+    if (key && s[key]) el.setAttribute('placeholder', s[key]);
+  });
+  if (s.pageTitle) document.title = s.pageTitle;
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc && s.pageDesc) metaDesc.setAttribute('content', s.pageDesc);
+  setText('#ribbon-status', getRibbonStatusText());
+
   setText('#brand-home', s.brand);
   setText('.nav-btn[data-view="today"]', s.navToday);
   setText('.nav-btn[data-view="month"]', s.navMonth);
@@ -4029,11 +4512,20 @@ function applyLocale() {
   setText('#tl-leg-caution', s.timelineCaution);
   const searchEl = $('global-city-search');
   if (searchEl) searchEl.placeholder = s.searchPlaceholder;
+  const birthNameEl = $('birth-name');
+  if (birthNameEl && s.birthNamePlaceholder) birthNameEl.placeholder = s.birthNamePlaceholder;
   document.documentElement.lang = state.lang;
+  populateConvMonths();
   syncChimeControlsUi();
+  syncOrbitTimelapseUi();
+  if (state.lastTodayPanchang) syncOrbitEpochClassification(state.lastTodayPanchang.bs.year);
+  if (typeof syncEclipseAlertUi === 'function') syncEclipseAlertUi();
+  if (typeof updateEclipseCountdownWidget === 'function') updateEclipseCountdownWidget();
   if (state.view === 'today') {
     updateSaaitChimeStatus();
     renderDailyHoroscope();
+  } else {
+    renderCurrentView();
   }
 }
 
@@ -4098,7 +4590,7 @@ function updateOfflineBanner() {
 function initPwaAndInstall() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('./sw.js')
       .then((reg) => {
         reg.addEventListener('updatefound', () => {
           const worker = reg.installing;
@@ -4360,6 +4852,14 @@ document.querySelectorAll('[data-cina-mode]').forEach((btn) => {
 const printCinaBtn = $('print-cina-btn');
 if (printCinaBtn) {
   printCinaBtn.addEventListener('click', () => {
+    if (!state.lastCinaDossier) {
+      runBirthRecordTool(false);
+    }
+    if (state.lastCinaDossier) {
+      renderCinaDossierPanel(state.lastCinaDossier);
+    }
+    showToast(UI_STRINGS[state.lang].cinaPdfHint);
+    document.body.classList.remove('printing-bhittepatro');
     document.body.classList.add('printing-cina');
     window.addEventListener(
       'afterprint',
@@ -4367,7 +4867,7 @@ if (printCinaBtn) {
       { once: true }
     );
     window.print();
-    setTimeout(() => document.body.classList.remove('printing-cina'), 1000);
+    setTimeout(() => document.body.classList.remove('printing-cina'), 1500);
   });
 }
 
@@ -4423,12 +4923,7 @@ document.querySelectorAll('[data-profile]').forEach((btn) => {
     document.querySelectorAll('[data-profile]').forEach((b) => {
       b.classList.toggle('active', b.dataset.profile === state.profile);
     });
-    $('ribbon-status').textContent =
-      state.profile === 'Surya-Nepal'
-        ? 'Surya Siddhanta · Offline local engine'
-        : state.profile === 'Ketaki-Nepal'
-          ? 'Ketaki Grahaganit · Isolated comparison profile'
-          : 'Modern-Drik (Lahiri ayanamsa) · Comparison profile';
+    $('ribbon-status').textContent = getRibbonStatusText();
     renderCurrentView();
   });
 });
@@ -4495,12 +4990,13 @@ $('conv-today-btn').addEventListener('click', () => {
 });
 
 $('conv-copy-btn').addEventListener('click', async () => {
+  const s = UI_STRINGS[state.lang];
   const txt = `${$('conv-result-date').textContent} (${$('conv-result-weekday').textContent})`;
   try {
     await navigator.clipboard.writeText(txt);
-    showToast('Result copied');
+    showToast(s.toastCopied);
   } catch {
-    showToast('Clipboard unavailable');
+    showToast(s.toastClipboardFail);
   }
 });
 
@@ -4513,11 +5009,12 @@ $('inspect-proof-btn').addEventListener('click', () => openDrawer(state.inspecte
 $('drawer-close-btn').addEventListener('click', closeDrawer);
 $('drawer-backdrop').addEventListener('click', closeDrawer);
 $('drawer-copy-btn').addEventListener('click', async () => {
+  const s = UI_STRINGS[state.lang];
   try {
     await navigator.clipboard.writeText(state.lastProofJson);
-    showToast('Provenance JSON copied');
+    showToast(s.toastCopied);
   } catch {
-    showToast('Clipboard unavailable');
+    showToast(s.toastClipboardFail);
   }
 });
 
@@ -4563,7 +5060,9 @@ document.querySelectorAll('[data-lang]').forEach((btn) => {
     document.querySelectorAll('[data-lang]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lang === state.lang);
     });
-    renderCurrentView();
+    if (state.view === 'today') {
+      renderToday();
+    }
     applyLocale();
   });
 });
@@ -4632,8 +5131,113 @@ document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
 const printPatroBtn = $('print-patro-btn');
 if (printPatroBtn) {
   printPatroBtn.addEventListener('click', () => {
-    document.body.classList.remove('printing-cina');
+    document.body.classList.remove('printing-cina', 'printing-bhittepatro');
     window.print();
+  });
+}
+
+(function initBhittepatroPdfExport() {
+  const modal = $('bhitte-pdf-modal');
+  const openBtn = $('export-patro-pdf-btn');
+  const closeBtn = $('bhitte-pdf-close');
+  const cancelBtn = $('bhitte-pdf-cancel');
+  const scopeSel = $('bhitte-pdf-scope');
+  const startSel = $('bhitte-pdf-start');
+  const auspiciousChk = $('bhitte-pdf-auspicious');
+  const runBtn = $('bhitte-pdf-run');
+  const noteEl = $('bhitte-pdf-preview-note');
+  if (!modal || !openBtn) return;
+
+  const updateNote = () => {
+    if (!noteEl) return;
+    const count = parseInt(scopeSel?.value || '12', 10) || 12;
+    const startMonth = startSel?.value === 'baisakh' ? 1 : state.monthIndex;
+    const startYear = state.monthYear;
+    const endIdx = startMonth - 1 + count - 1;
+    const endYear = startYear + Math.floor(endIdx / 12);
+    const endMonth = (endIdx % 12) + 1;
+    const obs = getActiveCity();
+    const withHi = auspiciousChk?.checked ? 'with Auspicious Festivals, Ekadashi & Yoga digest' : 'clean calendar grid only';
+    noteEl.textContent = `${count} A4 Landscape sheet${count > 1 ? 's' : ''} · ${BS_MONTH_NAMES[startMonth - 1]} ${startYear} → ${BS_MONTH_NAMES[endMonth - 1]} ${endYear} BS · ${obs.name} (${withHi})`;
+  };
+
+  const closeModal = () => modal.classList.remove('open');
+  openBtn.addEventListener('click', () => {
+    updateNote();
+    modal.classList.add('open');
+  });
+  if (closeBtn) closeBtn.addEventListener('click', closeModal);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
+  [scopeSel, startSel, auspiciousChk].forEach((el) => {
+    if (el) el.addEventListener('change', updateNote);
+  });
+
+  if (runBtn) {
+    runBtn.addEventListener('click', () => {
+      const container = $('bhitte-print-container');
+      const count = parseInt(scopeSel?.value || '12', 10) || 12;
+      const startMonth = startSel?.value === 'baisakh' ? 1 : state.monthIndex;
+      const includeAuspicious = Boolean(auspiciousChk?.checked);
+      closeModal();
+      const renderedCount = renderBhittepatroPrintSheets(container, {
+        startBsYear: state.monthYear,
+        startBsMonth: startMonth,
+        pageCount: count,
+        includeAuspicious,
+        profile: state.profile,
+        observer: getActiveCity(),
+        customRules: loadCustomEventsStorage(),
+        lang: state.lang,
+      });
+      document.body.classList.remove('printing-cina');
+      document.body.classList.add('printing-bhittepatro');
+      showToast(`Prepared ${renderedCount}-page A4 Bhittepatro PDF · Choose Save as PDF`);
+      const cleanup = () => document.body.classList.remove('printing-bhittepatro');
+      window.addEventListener('afterprint', cleanup, { once: true });
+      window.print();
+      setTimeout(cleanup, 2500);
+    });
+  }
+})();
+
+const exportMonthCsvBtn = $('export-month-csv-btn');
+if (exportMonthCsvBtn) {
+  exportMonthCsvBtn.addEventListener('click', () => {
+    const csv = generateMonthPanchangCsv(state.monthYear, state.monthIndex, state.profile, getActiveCity());
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nmiti-panchang-${state.monthYear}-${String(state.monthIndex).padStart(2, '0')}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Exported Panchang CSV (${BS_MONTH_NAMES[state.monthIndex - 1]} ${state.monthYear})`);
+  });
+}
+
+const exportEclipsesCsvBtn = $('export-eclipses-csv-btn');
+if (exportEclipsesCsvBtn) {
+  exportEclipsesCsvBtn.addEventListener('click', () => {
+    if (!state.lastEclipses || state.lastEclipses.length === 0) {
+      showToast(`No eclipses to export for AD ${state.eclipseYear}.`);
+      return;
+    }
+    const csv = generateEclipsesCsv(state.lastEclipses);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nmiti-eclipses-${state.eclipseYear}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Exported Eclipses CSV (AD ${state.eclipseYear})`);
   });
 }
 
@@ -4690,6 +5294,7 @@ if ($('backup-download-enc-btn')) {
       const payload = {
         charts: loadSavedCharts(),
         customCities: loadCustomCities(),
+        customEvents: loadCustomEventsStorage(),
       };
       const env = await encryptBackupPayload(payload, pass);
       const blob = new Blob([JSON.stringify(env, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -4724,7 +5329,7 @@ if ($('backup-file-input')) {
         const pass = $('backup-passphrase')?.value || '';
         restored = await decryptBackupPayload(parsed, pass);
       } else if (Array.isArray(parsed)) {
-        restored = { charts: parsed, customCities: [] };
+        restored = { charts: parsed, customCities: [], customEvents: [] };
       } else if (parsed && Array.isArray(parsed.charts)) {
         restored = parsed;
       } else {
@@ -4732,6 +5337,7 @@ if ($('backup-file-input')) {
       }
       const validCharts = sanitizeSavedCharts(restored?.charts);
       const validCities = sanitizeCustomCities(restored?.customCities);
+      const validEvents = sanitizeCustomEvents(restored?.customEvents);
       if (validCharts.length > 0) {
         const mergedCharts = [...validCharts, ...loadSavedCharts()]
           .filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i)
@@ -4745,8 +5351,17 @@ if ($('backup-file-input')) {
         saveCustomCities(mergedCities);
         populateCitySelectors();
       }
+      if (validEvents.length > 0) {
+        const mergedEvents = [...validEvents, ...loadCustomEventsStorage()]
+          .filter((ev, i, arr) => arr.findIndex((x) => x.id === ev.id) === i)
+          .slice(0, 200);
+        saveCustomEventsStorage(mergedEvents);
+        if (customDaysHandle) customDaysHandle.refresh();
+        renderMonth();
+        renderToday();
+      }
       renderSavedCharts();
-      if (statusEl) statusEl.textContent = `Restored ${validCharts.length} chart(s) and ${validCities.length} custom city pin(s).`;
+      if (statusEl) statusEl.textContent = `Restored ${validCharts.length} chart(s), ${validCities.length} city pin(s), and ${validEvents.length} custom day(s).`;
       showToast('Backup restored on-device');
     } catch (err) {
       if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'Restore failed';
@@ -4853,10 +5468,621 @@ document.querySelectorAll('[data-horoscope-horizon]').forEach((btn) => {
   });
 });
 
+function initOrbitTimelapse() {
+  const prevBtn = $('orbit-prev-day');
+  const nextBtn = $('orbit-next-day');
+  const todayBtn = $('orbit-today-btn');
+  const playBtn = $('orbit-play-btn');
+
+  const histYearBtn = $('orbit-hist-year');
+  const hist2058Btn = $('orbit-hist-2058');
+  const foreYearBtn = $('orbit-fore-year');
+  const fore2085Btn = $('orbit-fore-2085');
+
+  if (prevBtn) prevBtn.addEventListener('click', () => stepOrbitDate(-1));
+  if (nextBtn) nextBtn.addEventListener('click', () => stepOrbitDate(1));
+  if (histYearBtn) histYearBtn.addEventListener('click', () => { stopOrbitPlayback(); stepOrbitDate(-365); });
+  if (hist2058Btn) hist2058Btn.addEventListener('click', () => jumpOrbitToBs(2058, 1, 1));
+  if (foreYearBtn) foreYearBtn.addEventListener('click', () => { stopOrbitPlayback(); stepOrbitDate(365); });
+  if (fore2085Btn) fore2085Btn.addEventListener('click', () => jumpOrbitToBs(2085, 1, 1));
+  if (todayBtn) {
+    todayBtn.addEventListener('click', () => {
+      stopOrbitPlayback();
+      state.orbitDateOffsetDays = 0;
+      renderToday();
+    });
+  }
+  if (playBtn) playBtn.addEventListener('click', toggleOrbitPlayback);
+
+  document.querySelectorAll('[data-orbit-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sp = Number(btn.dataset.orbitSpeed);
+      if (!Number.isFinite(sp) || sp <= 0) return;
+      state.orbitSpeed = sp;
+      syncOrbitTimelapseUi();
+      if (state.orbitPlaying) startOrbitPlayback();
+    });
+  });
+  syncOrbitTimelapseUi();
+}
+
+function requestGpsPosition() {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator) || !navigator.geolocation) {
+      reject(new Error('UNSUPPORTED'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: false,
+      timeout: 10000,
+      maximumAge: 300000,
+    });
+  });
+}
+
+function getGpsErrorMessage(err) {
+  const s = UI_STRINGS[state.lang];
+  if (!err) return s.geoUnavailable;
+  if (err.message === 'UNSUPPORTED') return s.geoUnsupported;
+  if (err.code === 1) return s.geoDenied;
+  if (err.code === 3) return s.geoTimeout;
+  return s.geoUnavailable;
+}
+
+function fillCustomCityModalFromCoords(latDeg, lonDeg, elevM) {
+  const latEl = $('custom-city-lat');
+  const lonEl = $('custom-city-lon');
+  const tzEl = $('custom-city-tz');
+  const elevEl = $('custom-city-elev');
+  if (latEl) latEl.value = latDeg.toFixed(4);
+  if (lonEl) lonEl.value = lonDeg.toFixed(4);
+  if (tzEl) {
+    const offsetHrs = Math.round((-new Date().getTimezoneOffset() / 60) * 4) / 4;
+    tzEl.value = String(offsetHrs);
+  }
+  if (elevEl && Number.isFinite(elevM) && elevM >= 0) {
+    elevEl.value = String(Math.round(elevM));
+  }
+}
+
+async function detectNearestCityWithGps() {
+  const s = UI_STRINGS[state.lang];
+  const btn = $('geo-locate-btn');
+  const label = $('geo-locate-label');
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('is-locating');
+  }
+  if (label) label.textContent = s.geoLocating;
+  try {
+    const pos = await requestGpsPosition();
+    const { latitude, longitude, altitude } = pos.coords;
+    const match = findNearestGlobalCity(latitude, longitude, loadCustomCities());
+    state.cityFilterQuery = '';
+    if ($('global-city-search')) $('global-city-search').value = '';
+    populateCitySelectors('');
+    syncSelectedCity(match.city.id, true);
+    const distTxt = state.lang === 'ne' ? `${toDevanagariDigits(match.distanceKm)} किमी` : `${match.distanceKm} km`;
+    if (match.distanceKm > 50) {
+      fillCustomCityModalFromCoords(latitude, longitude, altitude);
+      showToast(`${s.geoMatched}: ${match.city.name} (${distTxt}). ${s.geoFarHint}`);
+    } else {
+      showToast(`${s.geoMatched}: ${match.city.name} (${distTxt})`);
+    }
+  } catch (err) {
+    showToast(getGpsErrorMessage(err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('is-locating');
+    }
+    if (label) label.textContent = UI_STRINGS[state.lang].geoLocateBtn;
+  }
+}
+
+function initGeolocation() {
+  const btn = $('geo-locate-btn');
+  if (btn) btn.addEventListener('click', detectNearestCityWithGps);
+
+  const fillBtn = $('custom-city-gps-btn');
+  if (fillBtn) {
+    fillBtn.addEventListener('click', async () => {
+      const errEl = $('custom-city-err');
+      if (errEl) errEl.textContent = '';
+      fillBtn.disabled = true;
+      fillBtn.classList.add('is-locating');
+      try {
+        const pos = await requestGpsPosition();
+        fillCustomCityModalFromCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.altitude);
+        showToast(UI_STRINGS[state.lang].geoFillBtn);
+      } catch (err) {
+        if (errEl) errEl.textContent = getGpsErrorMessage(err);
+      } finally {
+        fillBtn.disabled = false;
+        fillBtn.classList.remove('is-locating');
+      }
+    });
+  }
+}
+
+function initCommandPalette() {
+  const modal = $('cmd-palette-modal');
+  const openBtn = $('cmd-open-btn');
+  const closeBtn = $('cmd-close-btn');
+  const input = $('cmd-search-input');
+  const resultsEl = $('cmd-results');
+  if (!modal || !input || !resultsEl) return;
+
+  let activeItems = [];
+  let selectedIdx = 0;
+
+  const close = () => {
+    modal.classList.remove('open');
+  };
+
+  const getBaseCommands = () => {
+    const s = UI_STRINGS[state.lang];
+    return [
+      { group: 'Views', label: s.navToday, meta: 'View', action: () => setView('today') },
+      { group: 'Views', label: s.navMonth, meta: 'View', action: () => setView('month') },
+      { group: 'Views', label: s.navConvert, meta: 'View', action: () => setView('convert') },
+      { group: 'Views', label: s.festSaait, meta: 'Map', action: () => { state.festMode = 'saait'; setView('festivals'); } },
+      { group: 'Views', label: s.navSky, meta: 'Cina', action: () => setView('sky') },
+      { group: 'Views', label: s.navAccuracy, meta: 'Audit', action: () => setView('accuracy') },
+      { group: 'Actions', label: `${s.geoLocateBtn} · ${s.geoMatched}`, meta: 'GPS', action: () => detectNearestCityWithGps() },
+      { group: 'Actions', label: state.orbitPlaying ? s.orbitPause : s.orbitPlay, meta: 'Orbit', action: () => { setView('today'); toggleOrbitPlayback(); } },
+      { group: 'Actions', label: `${s.themeDark} / ${s.themePaper}`, meta: 'Theme', action: () => applyTheme(state.theme === 'dark' ? 'paper' : 'dark') },
+      { group: 'Actions', label: state.lang === 'en' ? 'Switch to नेपाली' : 'Switch to English', meta: 'Lang', action: () => {
+        state.lang = state.lang === 'en' ? 'ne' : 'en';
+        safeStorageSet(LANG_STORAGE_KEY, state.lang);
+        document.querySelectorAll('[data-lang]').forEach((b) => b.classList.toggle('active', b.dataset.lang === state.lang));
+        applyLocale();
+      } },
+      { group: 'Actions', label: s.cinaPrintBtn, meta: 'PDF', action: () => { setView('sky'); applySkyFocus('cina'); setTimeout(() => $('print-cina-btn')?.click(), 60); } },
+      { group: 'Actions', label: 'Multi-Page Bhittepatro PDF Export (1–12 Months)', meta: 'PDF', action: () => { setView('month'); setTimeout(() => $('export-patro-pdf-btn')?.click(), 60); } },
+      { group: 'Actions', label: 'Upcoming Total Lunar Eclipse Countdown (Nepal)', meta: 'Grahan', action: () => { setView('sky'); applySkyFocus('all'); setTimeout(() => $('eclipse-countdown-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); } },
+      { group: 'Actions', label: 'Build Own Days & Custom Festivals', meta: 'Custom', action: () => { setView('festivals'); setTimeout(() => $('custom-days-panel')?.scrollIntoView({ behavior: 'smooth' }), 60); } },
+      { group: 'Actions', label: s.addCustomCity, meta: 'Pin', action: () => $('open-custom-city-btn')?.click() },
+      { group: 'Actions', label: s.encryptedBackupBtn, meta: 'AES', action: () => $('backup-export-enc-btn')?.click() },
+    ];
+  };
+
+  const highlightSelected = () => {
+    const nodes = resultsEl.querySelectorAll('.cmd-item');
+    nodes.forEach((n, idx) => n.classList.toggle('is-selected', idx === selectedIdx));
+    nodes[selectedIdx]?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const renderList = (query = '') => {
+    const q = query.trim().toLowerCase();
+    const s = UI_STRINGS[state.lang];
+    const base = getBaseCommands().filter((c) => !q || `${c.label} ${c.group} ${c.meta}`.toLowerCase().includes(q));
+    const cityHits = searchGlobalCities(q, loadCustomCities()).slice(0, q ? 12 : 6).map((c) => ({
+      group: 'Cities',
+      label: state.lang === 'ne' && c.nameNe ? `${c.nameNe} (${c.name})` : `${c.name}, ${c.country}`,
+      meta: c.tzLabel,
+      action: () => {
+        syncSelectedCity(c.id, true);
+        showToast(`${c.name} (${c.country})`);
+      },
+    }));
+
+    activeItems = [...base, ...cityHits];
+    selectedIdx = 0;
+    resultsEl.innerHTML = '';
+
+    if (activeItems.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.padding = '16px';
+      empty.style.textAlign = 'center';
+      empty.style.fontSize = '13px';
+      empty.style.color = 'var(--text-muted)';
+      empty.textContent = s.cmdEmpty;
+      resultsEl.appendChild(empty);
+      return;
+    }
+
+    let lastGroup = '';
+    activeItems.forEach((item, idx) => {
+      if (item.group !== lastGroup) {
+        lastGroup = item.group;
+        const gl = document.createElement('div');
+        gl.className = 'cmd-group-label';
+        gl.textContent = lastGroup;
+        resultsEl.appendChild(gl);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cmd-item${idx === 0 ? ' is-selected' : ''}`;
+      btn.setAttribute('role', 'option');
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      const meta = document.createElement('span');
+      meta.className = 'cmd-item-meta';
+      meta.textContent = item.meta;
+      btn.append(lbl, meta);
+      btn.addEventListener('click', () => {
+        close();
+        item.action();
+      });
+      resultsEl.appendChild(btn);
+    });
+  };
+
+  const open = () => {
+    input.value = '';
+    renderList('');
+    modal.classList.add('open');
+    setTimeout(() => input.focus(), 20);
+  };
+
+  if (openBtn) openBtn.addEventListener('click', open);
+  if (closeBtn) closeBtn.addEventListener('click', close);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) close();
+  });
+  input.addEventListener('input', (e) => renderList(e.target.value));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (activeItems.length) {
+        selectedIdx = (selectedIdx + 1) % activeItems.length;
+        highlightSelected();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (activeItems.length) {
+        selectedIdx = (selectedIdx - 1 + activeItems.length) % activeItems.length;
+        highlightSelected();
+      }
+    } else if (e.key === 'Enter' && activeItems[selectedIdx]) {
+      e.preventDefault();
+      const chosen = activeItems[selectedIdx];
+      close();
+      chosen.action();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const isCmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k';
+    if (isCmdK) {
+      e.preventDefault();
+      if (modal.classList.contains('open')) close();
+      else open();
+    } else if (e.key === 'Escape' && modal.classList.contains('open')) {
+      close();
+    }
+  });
+}
+
+let customDaysHandle = null;
+let globalEclipseMapHandle = null;
+
+function loadEclipseAlertPrefs() {
+  const raw = safeStorageGet(ECLIPSE_ALERT_STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Number.isFinite(parsed.leadMin)) state.eclipseAlertLeadMin = parsed.leadMin;
+    if (typeof parsed.browserNotif === 'boolean') state.eclipseBrowserNotif = parsed.browserNotif;
+  } catch {
+    // Ignore malformed prefs
+  }
+}
+
+function saveEclipseAlertPrefs() {
+  safeStorageSet(
+    ECLIPSE_ALERT_STORAGE_KEY,
+    JSON.stringify({
+      leadMin: state.eclipseAlertLeadMin,
+      browserNotif: state.eclipseBrowserNotif,
+    })
+  );
+}
+
+function getNepalCountdownObserver() {
+  const city = getActiveCity();
+  if (Math.abs(city.tzOffsetHours - 5.75) < 0.01) return city;
+  return OBSERVER_PRESETS[0];
+}
+
+function syncEclipseAlertUi() {
+  const isNe = state.lang === 'ne';
+  const leadSel = $('eclipse-alert-lead');
+  if (leadSel) leadSel.value = String(state.eclipseAlertLeadMin);
+  const notifBtn = $('eclipse-notif-toggle-btn');
+  if (notifBtn) {
+    const perm = getBrowserNotifPermission();
+    notifBtn.disabled = perm === 'denied';
+    const active = state.eclipseBrowserNotif && perm === 'granted';
+    notifBtn.setAttribute('aria-pressed', String(active));
+    if (perm === 'denied') {
+      notifBtn.textContent = isNe ? 'ग्रहण सूचना रोक्का' : 'Alerts Blocked';
+    } else if (active) {
+      notifBtn.textContent = isNe ? 'ग्रहण सूचना चालु' : 'Eclipse Alert: ON';
+    } else {
+      notifBtn.textContent = isNe ? 'ग्रहण सूचना चालु गर्नुहोस्' : 'Eclipse Browser Alert';
+    }
+  }
+}
+
+function updateEclipseCountdownWidget() {
+  const panel = $('eclipse-countdown-panel');
+  if (!panel) return;
+  const isNe = state.lang === 'ne';
+  const locDigits = (val) => (isNe ? toDevanagariDigits(val) : String(val));
+  const nepalObs = getNepalCountdownObserver();
+  const nowMs = Date.now();
+  const upcoming = findUpcomingEclipse({
+    nowUtcMs: nowMs,
+    observer: nepalObs,
+    kind: 'lunar',
+    phaseType: 'total',
+    visibleOnly: true,
+    maxSearchYears: 12,
+  });
+
+  if (!upcoming) {
+    state.lastCountdownEclipse = null;
+    if ($('eclipse-cd-title')) {
+      $('eclipse-cd-title').textContent = isNe
+        ? 'आगामी १२ वर्षमा खग्रास चन्द्रग्रहण भेटिएन'
+        : 'No visible Total Lunar Eclipse in search window';
+    }
+    return;
+  }
+
+  state.lastCountdownEclipse = upcoming;
+  const cd = evaluateEclipseCountdown(
+    upcoming,
+    nowMs,
+    state.eclipseAlertLeadMin,
+    state.firedEclipseKeys
+  );
+  const bs = adToBs(upcoming.nptDate, state.profile);
+  const bsLabel = isNe
+    ? `${toDevanagariDigits(bs.year)} ${BS_MONTH_NAMES_NE[bs.month - 1]} ${toDevanagariDigits(bs.day)} वि.सं.`
+    : `${BS_MONTH_NAMES[bs.month - 1]} ${bs.day}, ${bs.year} BS`;
+
+  if ($('eclipse-cd-kicker')) {
+    $('eclipse-cd-kicker').textContent = isNe
+      ? `आगामी खग्रास चन्द्रग्रहण (${nepalObs.name} बाट देखिने)`
+      : `Upcoming Total Lunar Eclipse (Visible in ${nepalObs.name}, Nepal)`;
+  }
+  if ($('eclipse-cd-title')) {
+    $('eclipse-cd-title').textContent = isNe
+      ? `खग्रास चन्द्रग्रहण · ${bsLabel}`
+      : `Khagras Chandra Grahan · ${bsLabel}`;
+  }
+  if ($('eclipse-cd-meta')) {
+    const activeCity = getActiveCity();
+    const diasporaNote = activeCity.id !== nepalObs.id ? ` · Viewing from ${activeCity.name}` : '';
+    $('eclipse-cd-meta').textContent =
+      `${locDigits(fmtDate(upcoming.nptDate))} ${locDigits(upcoming.nptTime)} NPT · Max Alt ${locDigits(upcoming.bodyAltitudeDeg)}° · Mag ${locDigits(upcoming.magnitude.toFixed(3))} · Sutak ${upcoming.sutakStartNpt || '--'}–${upcoming.sutakEndNpt || '--'}${diasporaNote}`;
+  }
+
+  if ($('ec-days')) $('ec-days').textContent = locDigits(pad(cd.days));
+  if ($('ec-hours')) $('ec-hours').textContent = locDigits(pad(cd.hours));
+  if ($('ec-mins')) $('ec-mins').textContent = locDigits(pad(cd.minutes));
+  if ($('ec-secs')) $('ec-secs').textContent = locDigits(pad(cd.seconds));
+
+  if ($('eclipse-cd-stage')) {
+    const stageStr = isNe
+      ? cd.stage === 'totality'
+        ? 'अवस्था: खग्रास पूर्ण ग्रहण चालु'
+        : cd.stage === 'partial'
+          ? 'अवस्था: आंशिक स्पर्श चालु'
+          : cd.stage === 'sutak-active'
+            ? 'अवस्था: सूतक काल चालु · स्पर्श प्रतीक्षा'
+            : 'अवस्था: प्रथम स्पर्श (C1) प्रतीक्षा'
+      : `Stage: ${cd.stageLabel} · ${cd.nextMilestoneLabel}`;
+    $('eclipse-cd-stage').textContent = stageStr;
+  }
+  if ($('eclipse-cd-contacts')) {
+    $('eclipse-cd-contacts').textContent =
+      `C1 ${upcoming.c1Npt || '--'} · C2–C3 ${upcoming.c2Npt || '--'}–${upcoming.c3Npt || '--'} · C4 ${upcoming.c4Npt || '--'}`;
+  }
+  if ($('eclipse-cd-bar')) {
+    $('eclipse-cd-bar').style.width = `${cd.eclipseProgressPct}%`;
+  }
+
+  if (cd.shouldNotify && state.eclipseBrowserNotif) {
+    state.firedEclipseKeys.add(cd.alertKey);
+    playSaaitChime(state.chimePreset);
+    const title = isNe
+      ? `खग्रास चन्द्रग्रहण चेतावनी (${nepalObs.name})`
+      : `Total Lunar Eclipse Alert (${nepalObs.name})`;
+    const body = `${bsLabel} (${fmtDate(upcoming.nptDate)}): ${cd.nextMilestoneLabel} · C1 ${upcoming.c1Npt || upcoming.nptTime} NPT`;
+    sendBrowserNotification(title, body, cd.alertKey, true);
+    showToast(body);
+  }
+}
+
+let eclipseCountdownTimerId = null;
+
+function initEclipseCountdownPanel() {
+  loadEclipseAlertPrefs();
+  syncEclipseAlertUi();
+
+  const leadSel = $('eclipse-alert-lead');
+  const notifBtn = $('eclipse-notif-toggle-btn');
+  const testBtn = $('eclipse-test-alert-btn');
+  const focusBtn = $('eclipse-focus-map-btn');
+  const icsBtn = $('eclipse-download-ics-btn');
+
+  if (leadSel) {
+    leadSel.addEventListener('change', (e) => {
+      state.eclipseAlertLeadMin = parseInt(e.target.value, 10) || 60;
+      saveEclipseAlertPrefs();
+      updateEclipseCountdownWidget();
+    });
+  }
+
+  if (notifBtn) {
+    notifBtn.addEventListener('click', async () => {
+      const isNe = state.lang === 'ne';
+      const perm = getBrowserNotifPermission();
+      if (perm === 'unsupported') {
+        showToast(isNe ? 'यो ब्राउजरमा सूचना उपलब्ध छैन' : 'Browser notifications are not supported here');
+        return;
+      }
+      if (perm === 'denied') {
+        showToast(isNe ? 'ब्राउजर सेटिङमा सूचना बन्द गरिएको छ' : 'Notifications blocked in browser settings');
+        return;
+      }
+      if (state.eclipseBrowserNotif && perm === 'granted') {
+        state.eclipseBrowserNotif = false;
+        saveEclipseAlertPrefs();
+        syncEclipseAlertUi();
+        showToast(isNe ? 'चन्द्रग्रहण सूचना बन्द गरियो' : 'Eclipse browser alert disabled');
+        return;
+      }
+      try {
+        const result = perm === 'granted' ? 'granted' : await window.Notification.requestPermission();
+        if (result === 'granted') {
+          state.eclipseBrowserNotif = true;
+          saveEclipseAlertPrefs();
+          syncEclipseAlertUi();
+          const ev = state.lastCountdownEclipse;
+          sendBrowserNotification(
+            isNe ? 'एनमिति ग्रहण सूचना चालु' : 'nMiti Total Lunar Eclipse Alert Active',
+            ev
+              ? `Tracking ${fmtDate(ev.nptDate)} ${ev.nptTime} NPT (${state.eclipseAlertLeadMin}m lead).`
+              : 'Eclipse notification trigger armed.',
+            'nmiti-eclipse-armed',
+            true
+          );
+          showToast(isNe ? 'चन्द्रग्रहण ब्राउजर सूचना चालु भयो' : 'Eclipse alert armed');
+        } else {
+          state.eclipseBrowserNotif = false;
+          saveEclipseAlertPrefs();
+          syncEclipseAlertUi();
+          showToast(isNe ? 'सूचना अनुमति दिइएन' : 'Notification permission declined');
+        }
+      } catch {
+        showToast(isNe ? 'सूचना अनुरोध असफल भयो' : 'Could not enable notification');
+      }
+    });
+  }
+
+  if (testBtn) {
+    testBtn.addEventListener('click', async () => {
+      const isNe = state.lang === 'ne';
+      const ev = state.lastCountdownEclipse;
+      playSaaitChime(state.chimePreset);
+      if (getBrowserNotifPermission() === 'granted') {
+        await sendBrowserNotification(
+          isNe ? 'परीक्षण: खग्रास चन्द्रग्रहण चेतावनी' : 'Test Alert: Total Lunar Eclipse',
+          ev
+            ? `${fmtDate(ev.nptDate)} · C1 ${ev.c1Npt || ev.nptTime} NPT · Sutak ${ev.sutakStartNpt || '--'}`
+            : 'Eclipse browser alert & chime are working offline.',
+          'nmiti-eclipse-test',
+          true
+        );
+      } else if (getBrowserNotifPermission() === 'default' && 'Notification' in window) {
+        const perm = await window.Notification.requestPermission().catch(() => 'default');
+        if (perm === 'granted') {
+          state.eclipseBrowserNotif = true;
+          saveEclipseAlertPrefs();
+          syncEclipseAlertUi();
+          await sendBrowserNotification(
+            'Total Lunar Eclipse Alert Armed',
+            ev ? `${fmtDate(ev.nptDate)} ${ev.nptTime} NPT` : 'Offline alert ready.',
+            'nmiti-eclipse-test',
+            true
+          );
+        }
+      }
+      showToast(
+        ev
+          ? `Eclipse test alert fired (${fmtDate(ev.nptDate)} ${ev.nptTime} NPT)`
+          : 'Eclipse test chime fired'
+      );
+    });
+  }
+
+  if (focusBtn) {
+    focusBtn.addEventListener('click', () => {
+      const ev = state.lastCountdownEclipse;
+      if (!ev) return;
+      const evIso = fmtDate(ev.nptDate);
+      state.eclipseYear = ev.nptDate.year;
+      const list = findEclipsesInYear(ev.nptDate.year, getNepalCountdownObserver());
+      const hitIdx = list.findIndex((item) => fmtDate(item.nptDate) === evIso);
+      state.selectedEclipseIndex = hitIdx >= 0 ? hitIdx : 0;
+      setView('sky');
+      applySkyFocus('eclipse');
+      if (globalEclipseMapHandle && typeof globalEclipseMapHandle.focusEclipse === 'function') {
+        globalEclipseMapHandle.focusEclipse(ev.nptDate.year, evIso);
+      }
+      $('ws-eclipse')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      showToast(`Focused maps on ${evIso} Total Lunar Eclipse`);
+    });
+  }
+
+  if (icsBtn) {
+    icsBtn.addEventListener('click', () => {
+      const ev = state.lastCountdownEclipse;
+      if (!ev) return;
+      const nepalObs = getNepalCountdownObserver();
+      downloadIcs(
+        generateEclipseIcs(ev, nepalObs.name),
+        `nepal-total-lunar-eclipse-${fmtDate(ev.nptDate)}.ics`,
+        `Exported Total Lunar Eclipse alert .ics (${fmtDate(ev.nptDate)})`
+      );
+    });
+  }
+
+  updateEclipseCountdownWidget();
+  if (eclipseCountdownTimerId) clearInterval(eclipseCountdownTimerId);
+  eclipseCountdownTimerId = setInterval(updateEclipseCountdownWidget, 1000);
+}
+
 initOrbitInteractions();
+initOrbitTimelapse();
+initGeolocation();
+initCommandPalette();
 initSaaitChimeAlerts();
 initPwaAndInstall();
 renderSavedCharts();
 renderGunMilan();
 renderToday();
 applyLocale();
+
+attachSaaitShareCopyButton(
+  document.querySelector('#save-saait-card-btn')?.parentElement,
+  () => state.lastSaaitSpotlight,
+  showToast
+);
+mountTithiPlanner(
+  document.getElementById('tithi-planner-panel'),
+  () => ({ profile: state.profile, observer: getActiveCity() }),
+  showToast
+);
+customDaysHandle = mountCustomDaysWorkbench(
+  document.getElementById('custom-days-panel'),
+  () => ({ bsYear: state.festYear || state.todayNpt.bs.year, profile: state.profile, observer: getActiveCity() }),
+  showToast,
+  () => {
+    renderMonth();
+    renderToday();
+  }
+);
+globalEclipseMapHandle = mountGlobalEclipseMap(
+  document.getElementById('global-eclipse-map-panel'),
+  () => ({ observer: getActiveCity() }),
+  showToast
+);
+initEclipseCountdownPanel();
+mountProfileDiffPanel(
+  document.getElementById('profile-diff-panel'),
+  () => getActiveCity(),
+  showToast
+);
+mountVerificationLab(
+  document.getElementById('verification-lab-panel'),
+  showToast
+);

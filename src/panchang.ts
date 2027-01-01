@@ -146,7 +146,8 @@ function buildOctantWindow(
   sunsetJdUtc: number,
   slot1to8: number
 ): MuhurtaWindow {
-  const part = (sunsetJdUtc - sunriseJdUtc) / 8;
+  const safeDaySpan = Math.max(1 / 24, sunsetJdUtc - sunriseJdUtc);
+  const part = safeDaySpan / 8;
   const startJd = sunriseJdUtc + part * (slot1to8 - 1);
   const endJd = startJd + part;
   return { label, startNpt: formatNptTime(startJd), endNpt: formatNptTime(endJd) };
@@ -213,20 +214,24 @@ export function getDayPanchang(
   observer: ObserverLocation = OBSERVER_PRESETS[0]
 ): DayPanchang {
   const bs = adToBs(ad, profile);
+  const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
   const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(
     ad,
     observer.latDeg,
-    observer.lonDeg
+    observer.lonDeg,
+    atm
   );
   const prevSunriseJd = computeSunriseSunsetUtc(
     addAdDays(ad, -1),
     observer.latDeg,
-    observer.lonDeg
+    observer.lonDeg,
+    atm
   ).sunriseJdUtc;
   const nextSunriseJd = computeSunriseSunsetUtc(
     addAdDays(ad, 1),
     observer.latDeg,
-    observer.lonDeg
+    observer.lonDeg,
+    atm
   ).sunriseJdUtc;
 
   const sm = computeSunMoon(sunriseJdUtc, profile);
@@ -287,7 +292,10 @@ export function getDayPanchang(
   const sourceBase =
     profile === 'Surya-Nepal'
       ? 'Surya Siddhanta (bija -4, bhujantara), Kathmandu true sunrise (R17)'
-      : 'Modern-Drik (22-term Meeus series, Lahiri ayanamsa)';
+      : profile === 'Ketaki-Nepal'
+        ? 'Ketaki-Nepal (40-term Meeus/ELP series on TT, Ketaki ayanamsa, true node)'
+        : 'Modern-Drik (40-term Meeus/ELP series on TT, Lahiri ayanamsa, mean node)';
+  const limbConfidence = profile === 'Surya-Nepal' ? 0.97 : profile === 'Ketaki-Nepal' ? 0.955 : 0.95;
 
   const sunRashiIdx = Math.floor(sm.sunLongitude / 30) % 12;
   const moonRashiIdx = Math.floor(sm.moonLongitude / 30) % 12;
@@ -297,8 +305,9 @@ export function getDayPanchang(
   // Ritu (2 solar months per season starting from Meena/Chaitra -> Vasanta)
   const rituIdx = Math.floor(((sunRashiIdx + 1) % 12) / 2);
 
-  // Muhurta windows
-  const dayLenDays = sunsetJdUtc - sunriseJdUtc;
+  // Muhurta windows (clamped to >=1h synthetic solar window under polar extremes)
+  const rawDayLenDays = Math.max(0, sunsetJdUtc - sunriseJdUtc);
+  const dayLenDays = Math.max(1 / 24, rawDayLenDays);
   const muhurta15 = dayLenDays / 15;
   const abhijitStart = sunriseJdUtc + muhurta15 * 7;
   const abhijitEnd = sunriseJdUtc + muhurta15 * 8;
@@ -354,7 +363,7 @@ export function getDayPanchang(
   const profileNote =
     altTithiIdx !== tithiIdx
       ? `${altProfile} differs: ${TITHI_NAMES[altTithiIdx - 1]} at sunrise (Moon Δ ${moonDiffDeg.toFixed(2)}°)`
-      : `Both profiles agree on ${tithiValue.name} (Moon Δ ${moonDiffDeg.toFixed(2)}°)`;
+      : `${profile} & ${altProfile} agree on ${tithiValue.name} (Moon Δ ${moonDiffDeg.toFixed(2)}°)`;
 
   return {
     bs,
@@ -364,7 +373,7 @@ export function getDayPanchang(
     sunsetNpt: formatNptTime(sunsetJdUtc),
     sunriseJdUtc,
     sunsetJdUtc,
-    dayLengthMinutes: Math.round(dayLenDays * 1440),
+    dayLengthMinutes: Math.round(rawDayLenDays * 1440),
     vara: { index: wIdx, name: VARA_NAMES[wIdx].name, nameNe: VARA_NAMES[wIdx].nameNe },
     tithi: {
       value: tithiValue,
@@ -372,7 +381,7 @@ export function getDayPanchang(
       profile,
       rule: 'Elongation (Moon - Sun) / 12° at Kathmandu sunrise',
       source: sourceBase,
-      confidence: profile === 'Surya-Nepal' ? 0.97 : 0.95,
+      confidence: limbConfidence,
     },
     nakshatra: {
       value: nakshatraValue,
@@ -380,7 +389,7 @@ export function getDayPanchang(
       profile,
       rule: 'Sidereal Moon longitude / 13°20′ at Kathmandu sunrise',
       source: sourceBase,
-      confidence: profile === 'Surya-Nepal' ? 0.97 : 0.95,
+      confidence: limbConfidence,
     },
     yoga: {
       value: yogaValue,
@@ -388,7 +397,7 @@ export function getDayPanchang(
       profile,
       rule: '(Sidereal Sun + Moon) / 13°20′ at Kathmandu sunrise',
       source: sourceBase,
-      confidence: profile === 'Surya-Nepal' ? 0.97 : 0.95,
+      confidence: limbConfidence,
     },
     karana: {
       value: karanaValue,
@@ -396,7 +405,7 @@ export function getDayPanchang(
       profile,
       rule: 'Half-tithi (Moon - Sun) / 6° at Kathmandu sunrise',
       source: sourceBase,
-      confidence: profile === 'Surya-Nepal' ? 0.97 : 0.95,
+      confidence: limbConfidence,
     },
     lunarMonth: {
       value: {

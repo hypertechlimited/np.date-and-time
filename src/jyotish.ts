@@ -237,16 +237,22 @@ export function computeChoghadiya(
   ad: DateParts,
   observer: ObserverLocation = OBSERVER_PRESETS[0]
 ): ChoghadiyaSlot[] {
-  const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
+  const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+  const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
   const nextSunriseJd = computeSunriseSunsetUtc(
     addAdDays(ad, 1),
     observer.latDeg,
-    observer.lonDeg
+    observer.lonDeg,
+    atm
   ).sunriseJdUtc;
   const wIdx = weekdayIndex(ad);
   const slots: ChoghadiyaSlot[] = [];
 
-  const dayPart = (sunsetJdUtc - sunriseJdUtc) / 8;
+  const safeDaySpan = Math.max(1 / 24, sunsetJdUtc - sunriseJdUtc);
+  const effectiveSunsetJd = sunriseJdUtc + safeDaySpan;
+  const safeNightSpan = Math.max(1 / 24, nextSunriseJd - effectiveSunsetJd);
+
+  const dayPart = safeDaySpan / 8;
   for (let i = 0; i < 8; i++) {
     const name = DAY_CHOGHADIYA_SEQ[(DAY_START_OFFSET[wIdx] + i) % 7];
     const startJd = sunriseJdUtc + i * dayPart;
@@ -262,10 +268,10 @@ export function computeChoghadiya(
     });
   }
 
-  const nightPart = (nextSunriseJd - sunsetJdUtc) / 8;
+  const nightPart = safeNightSpan / 8;
   for (let i = 0; i < 8; i++) {
     const name = NIGHT_CHOGHADIYA_SEQ[(NIGHT_START_OFFSET[wIdx] + i) % 7];
-    const startJd = sunsetJdUtc + i * nightPart;
+    const startJd = effectiveSunsetJd + i * nightPart;
     const endJd = startJd + nightPart;
     slots.push({
       index: i + 9,
@@ -288,22 +294,27 @@ export function computeHora(
   ad: DateParts,
   observer: ObserverLocation = OBSERVER_PRESETS[0]
 ): HoraSlot[] {
-  const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
+  const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+  const { sunriseJdUtc, sunsetJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
   const nextSunriseJd = computeSunriseSunsetUtc(
     addAdDays(ad, 1),
     observer.latDeg,
-    observer.lonDeg
+    observer.lonDeg,
+    atm
   ).sunriseJdUtc;
   const wIdx = weekdayIndex(ad);
   const startChaldeanIdx = CHALDEAN_ORDER.indexOf(WEEKDAY_LORDS[wIdx]);
 
   const slots: HoraSlot[] = [];
-  const dayHour = (sunsetJdUtc - sunriseJdUtc) / 12;
-  const nightHour = (nextSunriseJd - sunsetJdUtc) / 12;
+  const safeDaySpan = Math.max(1 / 24, sunsetJdUtc - sunriseJdUtc);
+  const effectiveSunsetJd = sunriseJdUtc + safeDaySpan;
+  const safeNightSpan = Math.max(1 / 24, nextSunriseJd - effectiveSunsetJd);
+  const dayHour = safeDaySpan / 12;
+  const nightHour = safeNightSpan / 12;
 
   for (let i = 0; i < 24; i++) {
     const isDay = i < 12;
-    const startJd = isDay ? sunriseJdUtc + i * dayHour : sunsetJdUtc + (i - 12) * nightHour;
+    const startJd = isDay ? sunriseJdUtc + i * dayHour : effectiveSunsetJd + (i - 12) * nightHour;
     const endJd = startJd + (isDay ? dayHour : nightHour);
     slots.push({
       index: i + 1,
@@ -634,7 +645,8 @@ export function convertGhadiPalaBirthRecord(input: BirthRecordInput): BirthRecor
   const profile = input.profile ?? 'Surya-Nepal';
   const observer = input.observer ?? OBSERVER_PRESETS[0];
   const ad = bsToAd(input.bs, profile);
-  const { sunriseJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg);
+  const atm = observer.elevationM !== undefined ? { elevationM: observer.elevationM } : undefined;
+  const { sunriseJdUtc } = computeSunriseSunsetUtc(ad, observer.latDeg, observer.lonDeg, atm);
   const offsetDays = ghadiPalaToDays({
     ghadi: input.ghadi,
     pala: input.pala,

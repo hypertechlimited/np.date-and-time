@@ -4,7 +4,9 @@ import { describe, it, expect } from 'vitest';
 import {
   GLOBAL_CITIES,
   createCustomGlobalCity,
+  findNearestGlobalCity,
   getGlobalCityById,
+  haversineDistanceKm,
   searchGlobalCities,
 } from '../../src/data/global-cities';
 import { NEPAL_77_DISTRICTS } from '../../src/data/nepal-districts';
@@ -24,7 +26,7 @@ import {
   computePersonalDayBriefing,
 } from '../../src/personal-jyotish';
 import { decryptBackupPayload, encryptBackupPayload } from '../../src/backup';
-import { VERSION } from '../../src/index';
+import { VERSION, UI_STRINGS, WEEKDAY_SHORT, AD_MONTH_LABELS } from '../../src/index';
 
 describe('Offline Global Cities, Saait, Cina & Hardening Suite', () => {
   it('supports all 77 Nepal districts, 210+ global cities, and custom city pins offline', () => {
@@ -189,9 +191,9 @@ describe('Offline Global Cities, Saait, Cina & Hardening Suite', () => {
     expect(pkg.version).toBe(VERSION);
 
     const manifest = JSON.parse(readFileSync(resolve('public/manifest.webmanifest'), 'utf-8'));
-    expect(manifest.id).toBe('/');
-    expect(manifest.start_url).toBe('/');
-    expect(manifest.scope).toBe('/');
+    expect(manifest.id).toBe('./');
+    expect(manifest.start_url).toBe('./');
+    expect(manifest.scope).toBe('./');
     expect(manifest.display).toBe('standalone');
     expect(manifest.short_name.length).toBeLessThanOrEqual(12);
 
@@ -201,17 +203,93 @@ describe('Offline Global Cities, Saait, Cina & Hardening Suite', () => {
     expect(icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable')).toBe(true);
     expect(icons.every((i) => !i.purpose.includes('any maskable'))).toBe(true);
     for (const icon of icons) {
-      expect(existsSync(resolve('public', icon.src.replace(/^\//, '')))).toBe(true);
+      expect(existsSync(resolve('public', icon.src.replace(/^\.?\//, '')))).toBe(true);
     }
     expect(existsSync(resolve('public/apple-touch-icon.png'))).toBe(true);
 
     const sw = readFileSync(resolve('public/sw.js'), 'utf-8');
     expect(sw).toContain(`nmiti-offline-v${VERSION}`);
+    expect(sw).toContain('self.registration.scope');
 
     const appJs = readFileSync(resolve('public/app.js'), 'utf-8');
     const nonEmptyInnerHtml = appJs
       .split('\n')
       .filter((line) => line.includes('.innerHTML') && !/\.innerHTML\s*=\s*(''|""|``)\s*;/.test(line));
     expect(nonEmptyInnerHtml).toHaveLength(0);
+  });
+
+  it('maintains full English and Nepali i18n parity and covers all HTML data-i18n keys', () => {
+    const enKeys = Object.keys(UI_STRINGS.en).sort();
+    const neKeys = Object.keys(UI_STRINGS.ne).sort();
+    expect(neKeys).toEqual(enKeys);
+
+    for (const key of enKeys) {
+      expect(UI_STRINGS.en[key]?.trim().length).toBeGreaterThan(0);
+      expect(UI_STRINGS.ne[key]?.trim().length).toBeGreaterThan(0);
+    }
+
+    expect(WEEKDAY_SHORT.en).toHaveLength(7);
+    expect(WEEKDAY_SHORT.ne).toHaveLength(7);
+    expect(AD_MONTH_LABELS.en).toHaveLength(12);
+    expect(AD_MONTH_LABELS.ne).toHaveLength(12);
+
+    const html = readFileSync(resolve('public/index.html'), 'utf-8');
+    const htmlKeys = [...new Set([...html.matchAll(/data-i18n(?:-placeholder)?="([^"]+)"/g)].map((m) => m[1]))];
+    expect(htmlKeys.length).toBeGreaterThanOrEqual(80);
+    for (const key of htmlKeys) {
+      expect(UI_STRINGS.en[key], `Missing en key: ${key}`).toBeTruthy();
+      expect(UI_STRINGS.ne[key], `Missing ne key: ${key}`).toBeTruthy();
+    }
+  });
+
+  it('matches nearest offline city via Haversine distance and validates GPS inputs', () => {
+    // Kathmandu Valley coordinates should match Kathmandu within a few km
+    const ktm = findNearestGlobalCity(27.7172, 85.324);
+    expect(ktm.city.id).toBe('kathmandu');
+    expect(ktm.distanceKm).toBeLessThan(2);
+
+    // Lower Manhattan coordinates should match New York
+    const ny = findNearestGlobalCity(40.7128, -74.006);
+    expect(ny.city.id).toBe('new-york');
+    expect(ny.distanceKm).toBeLessThan(15);
+
+    // Custom city should take precedence when closest
+    const customPin = createCustomGlobalCity({
+      name: 'Exact Base Camp',
+      latDeg: 35.0,
+      lonDeg: 135.0,
+      tzOffsetHours: 9,
+    });
+    const customMatch = findNearestGlobalCity(35.001, 135.001, [customPin]);
+    expect(customMatch.city.id).toBe(customPin.id);
+    expect(customMatch.distanceKm).toBeLessThan(1);
+
+    // Sanity check approximate KTM -> Pokhara distance (~140–155 km)
+    const dist = haversineDistanceKm(27.7172, 85.324, 28.2096, 83.9856);
+    expect(dist).toBeGreaterThan(135);
+    expect(dist).toBeLessThan(160);
+
+    // Reject invalid coordinates
+    expect(() => findNearestGlobalCity(Number.NaN, 85)).toThrow(/Latitude/i);
+    expect(() => findNearestGlobalCity(95, 85)).toThrow(/Latitude/i);
+    expect(() => findNearestGlobalCity(27, -200)).toThrow(/Longitude/i);
+  });
+
+  it('includes orbit time-lapse controls, A4 Cina PDF print styles, GPS UI, and quick-jump palette', () => {
+    const html = readFileSync(resolve('public/index.html'), 'utf-8');
+    expect(html).toContain('data-orbit-speed="0.5"');
+    expect(html).toContain('data-orbit-speed="4"');
+    expect(html).toContain('id="orbit-play-btn"');
+    expect(html).toContain('@page cina-patrika');
+    expect(html).toContain('cina-print-page-break');
+    expect(html).toContain('cina-print-header');
+    expect(html).toContain('cina-print-footer');
+    expect(html).toContain('id="geo-locate-btn"');
+    expect(html).toContain('id="custom-city-gps-btn"');
+    expect(html).toContain('id="cmd-palette-modal"');
+
+    const appJs = readFileSync(resolve('public/app.js'), 'utf-8');
+    expect(appJs).not.toContain('sunRashi.degreeInSign');
+    expect(appJs).not.toContain('moonRashi.degreeInSign');
   });
 });
