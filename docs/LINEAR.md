@@ -1,8 +1,8 @@
-# Linear Project Sync Reference
+# Linear Project Sync — P-HYA-29
 
-This document tracks the sync between GitHub and the Linear project.
+Complete mirror of Linear project data in the GitHub repository.
 
-## Linear Project
+## Project
 
 | | |
 |---|---|
@@ -10,71 +10,60 @@ This document tracks the sync between GitHub and the Linear project.
 | **Identifier** | P-HYA-29 |
 | **URL** | https://linear.app/hyamuji/project/nmiti-20-verified-nepali-calendar-panchang-and-jyotish-c4bdb196398c |
 | **Team** | HyaMuji (HYA) |
-| **Status** | Backlog → In Progress |
 | **Last Sync** | 2027-01-01 |
 
----
+## Synced Documents
 
-## Project Documents in Linear
+| File | Contents |
+|------|----------|
+| [LINEAR_ISSUES.md](LINEAR_ISSUES.md) | All 19 issues with full descriptions, grouped by milestone |
+| [LINEAR_RESOURCES.md](LINEAR_RESOURCES.md) | All 8 documents/resources with full content |
+| [VISION.md](VISION.md) | Project vision (summarized) |
+| [ROADMAP.md](ROADMAP.md) | Milestones M0–M4 (summarized) |
+| [DESIGN.md](DESIGN.md) | Architecture and design principles |
 
-| # | Document | Description |
-|---|----------|-------------|
-| 1 | Blueprint: what we build and how it works | Main blueprint |
-| 2 | Wireframes | UI/UX wireframes |
-| 3 | Research: what is proven, how we challenge it | Research findings |
-| 4 | Daily research plan and log | Research journal |
-| R17 | Engine test and forecast | Prototype test results |
-| R18 | How the Samiti works | Nepal calendar authority process |
-| R19 | Data plan | Data sourcing strategy |
-| — | Project Canvas & Blueprint | Visual canvas (created 2027-01-01) |
+## Issues by Milestone
 
----
+| Milestone | Issues | Status |
+|-----------|--------|--------|
+| M0 Proof | HYA-648, HYA-649, HYA-651*, HYA-652*, HYA-653, HYA-657, HYA-661, HYA-662*, HYA-663, HYA-664 | 2 In Progress, 2 Canceled, 6 Backlog |
+| M1 Engine | HYA-654 | Backlog |
+| M2 Panchang | HYA-655, HYA-656, HYA-665 | Backlog |
+| M3 Product | HYA-658, HYA-659, HYA-666 | Backlog |
+| M4 Jyotish | HYA-660, HYA-667 | Backlog |
 
-## Issues in P-HYA-29
+*Note: HYA-651 is M1, HYA-652/662 are canceled (legal skipped per owner)
 
-### M0 Proof Milestone
+## Resources by Type
 
-| ID | Title | Status | Priority |
-|----|-------|--------|----------|
-| HYA-663 | Freeze: commit nmiti-core 0.1.0 to Git | ✅ Done | Urgent |
-| HYA-649 | Data: primary-source test set from almanac PDFs | 🔄 In Progress | High |
-| HYA-664 | Reviewer: find qualified Jyotishi | ⏳ Backlog | High |
-| HYA-661 | Check 2084 forecast against approved patro | ⏳ Backlog | High |
-| HYA-652 | Legal: licenses, clean-room rules | ⏭️ Canceled | Urgent |
-| HYA-662 | Legal: Samiti order review | ⏭️ Canceled | Urgent |
-
-### M1 Engine Milestone
-
-| ID | Title | Status | Priority |
-|----|-------|--------|----------|
-| HYA-651 | Ship official-Nepal sun, moon, tithi as core profile | ⏳ Backlog | Urgent |
-| HYA-654 | Core package and repository with golden tests | ⏳ Backlog | High |
-
----
+| # | Document | Type |
+|---|----------|------|
+| 1 | Blueprint: what we build and how it works | Planning |
+| 2 | Wireframes (mobile first, draft 1) | Design |
+| 3 | Research: what is proven, how we challenge it | Research |
+| 4 | Daily research plan and log | Research log |
+| R17 | Independent engine rebuild tested on official 2082–83 almanac | Research |
+| R18 | How the Panchang Samiti works | Research |
+| R19 | Data plan: who provides what | Planning |
+| — | Project Canvas & Blueprint | Planning |
 
 ## Sync Log
 
 | Date | Action |
 |------|--------|
-| 2027-01-01 | Repository scaffold pushed to `main` (commit 0ca0a9a) |
-| 2027-01-01 | Conversion engine structure added (PR #1) |
-| 2027-01-01 | ESLint + pre-push hook configured |
-| 2027-01-01 | Legal issues HYA-652, HYA-662 canceled per owner |
-| 2027-01-01 | Documentation synced from Linear to GitHub |
+| 2027-01-01 | Full sync: 19 issues + 8 documents mirrored to GitHub docs |
+| 2027-01-01 | Repository scaffold pushed (PR #1, #2 merged) |
+| 2027-01-01 | GitHub Pages dashboard deployed |
 
----
+## Related Linear Projects
 
-## Related Projects
-
-| Project | Identifier | Status |
-|---------|-----------|--------|
-| nMiti (old) | P-HYA-28 | Research record only |
-| nMiti — Nepal Date & Time Engine | P-NMITI-30 | Duplicate (created in error) |
+| Project | Identifier | Note |
+|---------|-----------|------|
+| nMiti (old) | P-HYA-28 | Research record only — "Done" statuses refer to code that doesn't exist |
+| nMiti — Nepal Date & Time Engine | P-NMITI-30 | Duplicate created in error |
 | Nepal Open Maps | P-HYA-26 | Separate project |
 | map-np | P-HYA-27 | Separate project |
 
-> **Note:** Old nMiti project (P-HYA-28) is a research record. Its "Done" statuses refer to code that doesn't exist. Fresh start decided 28 Dec 2026.
-
 ---
 
-*Auto-synced from Linear on 2027-01-01*
+*Auto-synced from Linear on 2027-01-01. For live data, visit [Linear P-HYA-29](https://linear.app/hyamuji/project/nmiti-20-verified-nepali-calendar-panchang-and-jyotish-c4bdb196398c).*
